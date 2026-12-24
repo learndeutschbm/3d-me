@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>3D Me: turn a photo into a 3D head</title>
+  <meta name="description" content="Pick a photo and get a 3D head you can spin, download and print. Your photo stays on your device.">
+  <meta name="theme-color" content="#e4e9e2">
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <header><h1>3D Me</h1><button id="again" hidden>New photo</button></header>
+  <main>
+    <section id="start">
+      <svg class="bust" viewBox="0 0 200 220" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="1.6">
+          <ellipse cx="100" cy="105" rx="72" ry="92"/><ellipse cx="100" cy="105" rx="48" ry="92"/><ellipse cx="100" cy="105" rx="18" ry="92"/>
+          <path d="M40 54q60 24 120 0M29 92q71 28 142 0M32 132q68 28 136 0M51 172q49 20 98 0"/>
+        </g>
+      </svg>
+      <h2>Turn a photo into a 3D head</h2>
+      <p>Use a clear photo, looking straight at the camera, with hair off the face.</p>
+      <div class="actions">
+        <label class="btn main">Choose a photo<input id="file" type="file" accept="image/*"></label>
+        <label class="btn">Take a selfie<input id="selfie" type="file" accept="image/*" capture="user"></label>
+      </div>
+      <p class="note">Your photo is processed on this device and never uploaded.</p>
+    </section>
+    <section id="pick" hidden>
+      <h2>Which face?</h2>
+      <div id="stage"><canvas id="photo"></canvas></div>
+    </section>
+    <section id="result" hidden>
+      <div id="view"><canvas id="three" aria-label="3D head. Drag to turn it."></canvas></div>
+      <div id="panel">
+        <div class="looks" role="group" aria-label="Look">
+          <button data-look="photo" aria-pressed="true">Photo</button><button data-look="clay" aria-pressed="false">Clay</button><button data-look="wire" aria-pressed="false">Mesh</button>
+        </div>
+        <label class="row">Face depth<input id="depth" type="range" min="0.6" max="1.6" step="0.02" value="1"></label>
+        <label class="row">Hair colour<input id="hair" type="color"></label>
+        <label class="row">Spin<input id="spin" type="checkbox"></label>
+        <div class="actions"><button class="btn main" id="glb">Download 3D model (GLB)</button><button class="btn" id="stl">Download for 3D printing (STL)</button></div>
+      </div>
+    </section>
+    <p id="status" role="status" hidden></p>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
