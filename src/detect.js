@@ -71,6 +71,8 @@ export async function analyse(photo, isBack) {
       b = bounds(m);
       // A head has space around it; hair "everywhere" is a wall or a blanket.
       if (!b || (!k && b.x1 - b.x0 > w * 0.96 && b.y1 - b.y0 > h * 0.96)) return { error: 'hair' };
+      // Close up, real hair fills a good part of the frame; stray specks on a wall do not.
+      if (k && m.data.reduce((n, v) => n + (v > 200), 0) < m.data.length * 0.1) return { error: 'hair' };
       if (k) return { image, mask: fill(m), hair: b };
       const size = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 1.7;
       box = { x: (b.x0 + b.x1) / 2 - size / 2, y: (b.y0 + b.y1) / 2 - size / 2, size };
