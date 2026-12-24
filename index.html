@@ -20,18 +20,20 @@
       <h2 id="title"></h2>
       <p id="hint"></p>
       <div class="actions two">
-        <label class="btn main">Take photo<input id="cam" type="file" accept="image/*" capture="user"></label>
+        <button class="btn main" id="live">Open camera</button>
+        <label class="btn main" id="plain" hidden>Take photo<input id="cam" type="file" accept="image/*" capture="user"></label>
         <label class="btn">From gallery<input id="gal" type="file" accept="image/*"></label>
       </div>
       <button class="btn build" id="build" hidden></button>
       <details>
         <summary>How it works</summary>
         <ol>
+          <li><b>Guide the camera.</b> It reads the angle of your head live and takes the photo when it is right.</li>
           <li><b>Find the face.</b> 468 points are marked on each photo, and the hair is outlined.</li>
           <li><b>Combine the angles.</b> The same points seen from the front and the side give the true depth of the nose, cheeks and jaw.</li>
           <li><b>Shape the head.</b> A full head with ears and neck is bent to fit those points.</li>
           <li><b>Add the hair.</b> The hair outline in each photo sets how far the hair stands off the head.</li>
-          <li><b>Wrap the photos.</b> All photos are blended into one picture around the head.</li>
+          <li><b>Paint it.</b> The face comes from the front photo. The hair takes its light and dark from all of them.</li>
         </ol>
         <p>All of this runs on your device. Your photos are never uploaded.</p>
       </details>
@@ -53,6 +55,17 @@
     </section>
     <p id="status" role="status" hidden></p>
   </main>
+  <section id="cam-view" hidden aria-label="Camera">
+    <video id="video" playsinline muted></video>
+    <svg id="mark" viewBox="0 0 200 260" aria-hidden="true">
+      <path class="oval" d="M100 6C156 6 186 46 186 104c0 74-40 150-86 150S14 178 14 104C14 46 44 6 100 6Z"/>
+      <path class="ring" pathLength="1" d="M100 6C156 6 186 46 186 104c0 74-40 150-86 150S14 178 14 104C14 46 44 6 100 6Z"/>
+    </svg>
+    <div id="flash"></div>
+    <div class="cam-top"><b id="cam-title"></b><button id="cam-close">Close</button></div>
+    <p id="tip" role="status" aria-live="assertive"></p>
+    <div class="cam-low"><button id="cam-flip" aria-label="Switch camera">Flip</button><button id="shutter" aria-label="Take the photo now"></button><button id="cam-skip" hidden>Skip</button></div>
+  </section>
   <dialog id="how"><h2>Install 3D Me</h2><p id="howtext"></p><form method="dialog"><button class="btn main">OK</button></form></dialog>
   <script type="module" src="/src/main.js"></script>
 </body>

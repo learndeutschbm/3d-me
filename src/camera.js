@@ -1,0 +1,131 @@
+// Live camera: shows where the face should be, reads its angle, and takes the photo by itself.
+import { loadModels, yawOf, quickHair } from './detect.js';
+
+const $ = (id) => document.getElementById(id);
+const HOLD = 900; // how long the position must be right, in ms
+let stream, running = false, mode = 'user', since = 0, last, lock, sound;
+
+export const cameraSupported = () => !!navigator.mediaDevices?.getUserMedia;
+
+async function start(facing) {
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+  mode = stream.getVideoTracks()[0].getSettings().facingMode || facing;
+  const v = $('video');
+  v.srcObject = stream; v.classList.toggle('mirror', mode !== 'environment');
+  await v.play();
+}
+
+function beep(high) { // heard when the screen is out of sight
+  try {
+    sound ??= new AudioContext(); sound.resume();
+    const o = sound.createOscillator(), g = sound.createGain();
+    o.frequency.value = high ? 1180 : 760; g.gain.setValueAtTime(0.15, sound.currentTime); g.gain.exponentialRampToValueAtTime(0.001, sound.currentTime + 0.18);
+    o.connect(g).connect(sound.destination); o.start(); o.stop(sound.currentTime + 0.2);
+  } catch { /* no sound is fine */ }
+  navigator.vibrate?.(high ? [60, 40, 60] : 30);
+}
+
+const tip = (text, state = '') => { if ($('tip').textContent !== text) $('tip').textContent = text; $('cam-view').dataset.state = state; };
+
+// What is still wrong with this frame? Nothing: returns ''.
+function judge(kind, otherYaw, f, light) {
+  if (light < 45) return 'Too dark. Find more light.';
+  if (!f) return kind === 'side' && last?.yaw && Math.abs(last.yaw) > 35 ? 'Too far. Turn back a little.' : 'Put your head in the outline.';
+  if (f.tall < 0.27) return 'Come closer.';
+  if (f.tall > 0.46) return 'Move back a little.';
+  if (f.top < 0.05) return mode === 'environment' ? 'Tilt the phone up a little.' : 'Lower your head a little, so all your hair shows.';
+  if (Math.abs(f.x - 0.5) > (kind === 'side' ? 0.28 : 0.13) || Math.abs(f.y - 0.41) > 0.12) return 'Move your head into the outline.';
+  if (kind === 'front') return Math.abs(f.yaw) > 11 ? 'Look straight at the camera.' : '';
+  if (otherYaw && f.yaw * otherYaw > 0 && Math.abs(f.yaw) > 15) return 'Now the other side, please.';
+  if (Math.abs(f.yaw) < 34) return otherYaw ? 'Turn to the other side.' : 'Slowly turn your head to one side.';
+  if (Math.abs(f.yaw) > 62) return 'Too far. Turn back a little.';
+  return '';
+}
+
+/** Runs until closed. next() gives the photo still needed or null; take(canvas) returns a problem text or ''. */
+export async function openCamera({ next, take, skip }) {
+  $('cam-view').hidden = false; document.body.classList.add('live');
+  tip('Starting the camera…');
+  try { sound ??= new AudioContext(); } catch { /* no sound is fine */ }
+  let want = next();
+  try { await start(want.kind === 'back' ? 'environment' : 'user'); } catch (e) { close(); throw e; }
+  running = true; since = 0; last = undefined;
+  lock = await navigator.wakeLock?.request('screen').catch(() => {});
+  const video = $('video'), small = document.createElement('canvas'), g = small.getContext('2d', { willReadFrequently: true });
+  let force = false, pause = 0, shown, intro = '';
+  const grab = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)); c.width = video.videoWidth * k; c.height = video.videoHeight * k; c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height); return c; };
+  $('shutter').onclick = () => { force = true; };
+  $('cam-close').onclick = close;
+  $('cam-flip').onclick = () => { since = 0; start(mode === 'environment' ? 'user' : 'environment').catch(() => tip('This phone has no other camera.')); };
+  $('cam-skip').onclick = () => { skip(); since = 0; };
+  tip('Loading the face finder…');
+  const { face } = await loadModels();
+
+  while (running) {
+    await new Promise((r) => setTimeout(r, 40));
+    want = next();
+    if (!want) break;
+    if (shown !== want.name) {
+      shown = want.name; intro = want.intro; since = 0; last = undefined;
+      $('cam-title').textContent = want.short; $('cam-skip').hidden = want.kind === 'front';
+      $('cam-view').dataset.kind = want.kind;
+      if (want.kind === 'back' && mode !== 'environment') { tip('Hand the phone to someone behind you.'); await start('environment').catch(() => {}); }
+      if (want.kind !== 'back' && mode === 'environment' && want.first) await start('user').catch(() => {});
+      pause = performance.now() + (want.kind === 'back' ? 3500 : 900);
+    }
+    if (!video.videoWidth || video.readyState < 2) continue;
+    // Only judge the part of the picture that the screen shows.
+    const vw = video.videoWidth, vh = video.videoHeight, box = video.getBoundingClientRect(), k = Math.max(box.width / vw, box.height / vh);
+    const sw = box.width / k, sh = box.height / k, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+    small.height = 420; small.width = Math.round(420 * sw / sh);
+    g.drawImage(video, sx, sy, sw, sh, 0, 0, small.width, small.height);
+    const px = g.getImageData(0, 0, small.width, small.height).data;
+    let light = 0, n = 0;
+    for (let i = 0; i < px.length; i += 404) { light += px[i] * 0.3 + px[i + 1] * 0.6 + px[i + 2] * 0.1; n++; }
+    light /= n;
+
+    let wrong, spot;
+    if (want.kind === 'back') {
+      const hair = await quickHair(small);
+      spot = hair && { x: hair.x, y: hair.y, yaw: 0 };
+      wrong = light < 45 ? 'Too dark. Find more light.' : !hair ? 'Point the camera at the back of the head.' : hair.tall < 0.22 ? 'Come closer.' : hair.tall > 0.75 || hair.edge ? 'Step back a little.' : Math.abs(hair.x - 0.5) > 0.16 ? 'Move the head to the middle.' : '';
+    } else {
+      const lm = face.detect(small).faceLandmarks[0];
+      if (lm) {
+        const xs = lm.map((p) => p.x), ys = lm.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+        spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, tall: y1 - y0, top: y0 - (y1 - y0) * 0.3, yaw: yawOf(lm.map((p) => ({ x: p.x * small.width, y: p.y * small.height, z: p.z * small.width }))) };
+      }
+      wrong = judge(want.kind, want.otherYaw, spot, light);
+    }
+    if (!running) break;
+    if (!wrong && last && spot && Math.hypot(spot.x - last.x, spot.y - last.y) > 0.035) wrong = 'Hold still…';
+    if (spot) last = spot;
+    const t = performance.now();
+    if (t < pause && !force) { tip(intro); since = 0; }
+    else if (wrong) { tip(wrong, wrong === 'Hold still…' ? 'near' : ''); since = 0; }
+    else { if (!since) { since = t; beep(false); } tip('Perfect. Hold still…', 'good'); }
+    $('cam-view').style.setProperty('--hold', since ? Math.min(1, (t - since) / HOLD) : 0);
+
+    if (force || (since && t - since > HOLD)) {
+      force = false; since = 0;
+      const photo = grab();
+      $('flash').animate([{ opacity: 0.9 }, { opacity: 0 }], 350);
+      tip('Checking…', 'good');
+      await new Promise((r) => setTimeout(r, 30));
+      const problem = await take(photo);
+      if (problem) { tip(problem); pause = performance.now() + 2600; intro = problem; } else beep(true);
+      $('cam-view').style.setProperty('--hold', 0);
+    }
+  }
+  close();
+}
+
+export function close() {
+  running = false;
+  stream?.getTracks().forEach((t) => t.stop()); stream = undefined;
+  $('video').srcObject = null;
+  lock?.release?.().catch(() => {}); lock = undefined;
+  $('cam-view').hidden = true; document.body.classList.remove('live');
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) close(); });

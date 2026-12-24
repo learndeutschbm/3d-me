@@ -1,12 +1,13 @@
 import { analyse, loadModels } from './detect.js';
+import { openCamera, cameraSupported } from './camera.js';
 import { Viewer } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
 const SLOTS = [
-  { kind: 'front', name: 'Front', title: 'Look straight at the camera', hint: 'Mouth closed, bright even light, the whole head and hair in the picture.', pose: 'front' },
-  { kind: 'side', name: 'Side 1', title: 'Turn your head to one side', hint: 'Turn about halfway, until one ear shows and you can still just see both eyes.', pose: 'side1' },
-  { kind: 'side', name: 'Side 2', title: 'Now turn to the other side', hint: 'The same as before, the other way, so the other ear shows.', pose: 'side2' },
-  { kind: 'back', name: 'Back', title: 'Back of the head', hint: 'Ask someone to take it from straight behind you, at head height.', pose: 'back' },
+  { kind: 'front', name: 'Front', title: 'Look straight at the camera', short: 'Photo 1 of 4: front', intro: 'Look at the camera. Hands down.', hint: 'The camera finds your face and takes the photo by itself. Mouth closed, hands down, even light.', pose: 'front' },
+  { kind: 'side', name: 'Side 1', title: 'Turn your head to one side', short: 'Photo 2 of 4: one side', intro: 'Slowly turn your head to one side.', hint: 'Only halfway, not a full profile. Listen for the beep, then hold still.', pose: 'side1' },
+  { kind: 'side', name: 'Side 2', title: 'Now turn to the other side', short: 'Photo 3 of 4: other side', intro: 'Now slowly turn to the other side.', hint: 'The same as before, the other way.', pose: 'side2' },
+  { kind: 'back', name: 'Back', title: 'Back of the head', short: 'Photo 4 of 4: back', intro: 'Hand the phone to someone behind you.', hint: 'Ask someone to take it from straight behind you, at head height.', pose: 'back' },
 ];
 const STEPS = { photos: 'Reading the photos', fit: 'Matching the angles', shape: 'Shaping the head', hair: 'Measuring the hair', paint: 'Blending the photos' };
 let now = 0, viewer, worker, hide, busy = false;
@@ -40,6 +41,7 @@ function draw() {
   $('hint').textContent = s.view ? 'Take it again if you want to change it.' : s.hint;
   $('pose').src = s.big || `/poses/${s.pose}.webp`;
   $('cam').setAttribute('capture', s.kind === 'back' ? 'environment' : 'user');
+  $('live').textContent = s.view ? 'Take again' : 'Open camera';
   $('build').hidden = !SLOTS[0].view;
   $('build').textContent = count === 4 ? 'Build my 3D head' : `Build with ${count} photo${count > 1 ? 's' : ''}`;
   $('build').classList.toggle('main', count >= 3);
@@ -60,6 +62,33 @@ function thumb(photo, v, size) {
   return c.toDataURL('image/jpeg', 0.85);
 }
 
+// Checks one photo and stores it. Returns what is wrong with it, or ''.
+async function accept(slot, photo) {
+  const v = await analyse(photo, slot.kind === 'back'), problem = check(slot, v);
+  if (problem) return problem;
+  slot.view = { ...v, kind: slot.kind }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
+  return '';
+}
+
+async function live() {
+  if (busy) return;
+  busy = true; say('');
+  let only = SLOTS[now].view ? SLOTS[now] : null; // retaking one photo
+  const skipped = new Set(), redo = only;
+  const pick = () => redo ? only : SLOTS.find((s) => !s.view && !skipped.has(s));
+  try {
+    await openCamera({
+      next: () => { const s = pick(); if (!s) return null; const o = s.kind === 'side' && SLOTS.find((x) => x.kind === 'side' && x !== s && x.view); s.otherYaw = o ? o.view.yaw : 0; s.first = true; return s; },
+      take: async (photo) => { const s = pick(), wrong = await accept(s, photo).catch((e) => { console.error(e); return 'That did not work. Try again.'; }); if (!wrong) only = null; return wrong; },
+      skip: () => { if (redo) only = null; else skipped.add(pick()); },
+    });
+  } catch (e) {
+    console.error(e);
+    $('live').hidden = true; $('plain').hidden = false;
+    say(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it in the browser settings, or use “Take photo”.' : 'The live camera does not work here. Use “Take photo” instead.', 8000);
+  } finally { busy = false; const n = SLOTS.findIndex((s) => !s.view); if (n >= 0) now = n; draw(); }
+}
+
 async function add(file) {
   if (!file || busy) return;
   busy = true;
@@ -69,11 +98,9 @@ async function add(file) {
     let photo;
     try { photo = await readPhoto(file); } catch { say('This file could not be opened as a photo. Try a JPG or PNG.', 6000); return; }
     await new Promise((r) => setTimeout(r, 30));
-    const v = await analyse(photo, slot.kind === 'back');
-    const problem = check(slot, v);
+    const problem = await accept(slot, photo);
     if (problem) { say(problem, 9000); return; }
-    slot.view = { ...v, kind: slot.kind }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
-    say(v.faceWidth < 180 ? 'Added. The face is small here, so come closer if you want more detail.' : '', 5000);
+    say(slot.view.faceWidth < 180 ? 'Added. The face is small here, so come closer if you want more detail.' : '', 5000);
     const next = SLOTS.findIndex((s) => !s.view);
     if (next >= 0) now = next;
   } catch (e) {
@@ -85,6 +112,7 @@ function check(slot, v) {
   if (v.error) return slot.kind === 'side' ? 'No face found. Turn back a little, so both eyes can just be seen.' : 'No face found. Try a closer, brighter photo.';
   if (slot.kind === 'front' && Math.abs(v.yaw) > 25) return 'Your head is turned in this photo. For this one, look straight at the camera.';
   if (slot.kind !== 'side') return;
+  if (Math.abs(v.yaw) > 72) return 'Your head is turned too far. Turn back until both eyes can just be seen.';
   if (Math.abs(v.yaw) < 20) return 'Turn your head further, until one ear shows.';
   const other = SLOTS.find((s) => s.kind === 'side' && s !== slot && s.view);
   if (other && other.view.yaw * v.yaw > 0) return 'This is the same side as the other photo. Turn the other way.';
@@ -121,7 +149,8 @@ async function build() {
     viewer ??= new Viewer($('three'));
     viewer.show(res);
     $('built').textContent = `Built in ${total} s from ${input.length} photo${input.length > 1 ? 's' : ''}`;
-    if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
+    if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
+    else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
   } catch (e) {
     console.error(e); worker?.terminate(); worker = undefined;
     screen('capture'); say('The head could not be built. Try again, or use different photos.', 8000);
@@ -153,6 +182,8 @@ $('install').onclick = async () => {
 
 for (const id of ['cam', 'gal']) $(id).onchange = (e) => { add(e.target.files[0]); e.target.value = ''; };
 $('build').onclick = build;
+$('live').onclick = live;
+if (!cameraSupported()) { $('live').hidden = true; $('plain').hidden = false; }
 $('again').onclick = () => { say(''); screen('capture'); draw(); };
 $('spin').onchange = (e) => { viewer.controls.autoRotate = e.target.checked; };
 $('glb').onclick = () => save('glb');

@@ -56,9 +56,18 @@ function largestFace(face, photo) {
 }
 
 // + when the nose points to the right of the photo.
-function yawOf(lm, w) {
+export function yawOf(lm) {
   const l = lm[234], r = lm[454];
   return Math.atan2(-(r.z - l.z), r.x - l.x) * 180 / Math.PI * -1;
+}
+
+// Where is the hair in this camera frame? Used to line up the photo of the back of the head.
+export async function quickHair(frame) {
+  const { face, hair } = await loadModels(), { width: w, height: h } = frame, size = Math.max(w, h);
+  const m = hairMask(hair, frame, { x: (w - size) / 2, y: (h - size) / 2, size }), b = bounds(m);
+  if (!b || face.detect(frame).faceLandmarks.length) return null;
+  const tall = (b.y1 - b.y0) / h;
+  return { x: (b.x0 + b.x1) / 2 / w, y: (b.y0 + b.y1) / 2 / h, tall, edge: b.y0 < h * 0.02 || b.x0 < w * 0.02 || b.x1 > w * 0.98 };
 }
 
 export async function analyse(photo, isBack) {
@@ -72,7 +81,7 @@ export async function analyse(photo, isBack) {
       // A head has space around it; hair "everywhere" is a wall or a blanket.
       if (!b || (!k && b.x1 - b.x0 > w * 0.96 && b.y1 - b.y0 > h * 0.96)) return { error: 'hair' };
       // Close up, real hair fills a good part of the frame; stray specks on a wall do not.
-      if (k && m.data.reduce((n, v) => n + (v > 200), 0) < m.data.length * 0.1) return { error: 'hair' };
+      if (k && Math.max(b.x1 - b.x0, b.y1 - b.y0) < box.size * 0.4) return { error: 'hair' };
       if (k) return { image, mask: fill(m), hair: b };
       const size = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 1.7;
       box = { x: (b.x0 + b.x1) / 2 - size / 2, y: (b.y0 + b.y1) / 2 - size / 2, size };
@@ -83,7 +92,7 @@ export async function analyse(photo, isBack) {
   const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h);
   const top = Math.min(...ys), tall = Math.max(...ys) - top, size = tall * 2.7;
   const box = { x: (Math.min(...xs) + Math.max(...xs)) / 2 - size / 2, y: top + tall * 0.35 - size / 2, size };
-  return { image, lm: lm.map((p) => [p.x * w, -p.y * h, -p.z * w]), yaw: yawOf(lm, w), mask: hairMask(hair, photo, box), faceWidth: Math.max(...xs) - Math.min(...xs) };
+  return { image, lm: lm.map((p) => [p.x * w, -p.y * h, -p.z * w]), yaw: yawOf(lm.map((p) => ({ x: p.x * w, z: p.z * w }))), mask: hairMask(hair, photo, box), faceWidth: Math.max(...xs) - Math.min(...xs) };
 }
 
 // Seen from behind, everything between the left and right edge of the hair is hair.

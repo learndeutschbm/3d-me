@@ -2,9 +2,10 @@
 
 Turn photos of a face into a 3D head with hair that you can spin, download (GLB) or 3D print (STL).
 
+- Live camera with an outline for the head, live hints, a beep and automatic capture once the angle is right.
 - Asks for a front photo, both sides and the back. The front one is enough to start; more photos give a truer shape and hair.
 - Finds faces with [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (478 points). It does not identify who someone is.
-- Bends a full head model (ears, neck, closed surface) to the points found in all photos, measures hair volume from the hair outline, and blends the photos into one texture.
+- Bends a full head model (ears, neck, closed surface) to the points found in all photos, measures hair volume from the hair outline, paints the face from the front photo and shades the hair from all of them.
 - Shows the head with [three.js](https://threejs.org).
 - Runs fully in the browser. Photos are never uploaded, and `vercel.json` blocks requests to other sites.
 - Can be installed as an app and works offline after the first use.
