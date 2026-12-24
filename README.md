@@ -1,11 +1,13 @@
 # 3D Me
 
-Turn a photo of a face into a 3D head you can spin, download (GLB) or 3D print (STL).
+Turn photos of a face into a 3D head with hair that you can spin, download (GLB) or 3D print (STL).
 
+- Asks for a front photo, both sides and the back. The front one is enough to start; more photos give a truer shape and hair.
 - Finds faces with [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (478 points). It does not identify who someone is.
-- Builds and shows the head with [three.js](https://threejs.org).
+- Bends a full head model (ears, neck, closed surface) to the points found in all photos, measures hair volume from the hair outline, and blends the photos into one texture.
+- Shows the head with [three.js](https://threejs.org).
 - Runs fully in the browser. Photos are never uploaded, and `vercel.json` blocks requests to other sites.
-- The face comes from the photo. The back of the head is an estimate, because one photo cannot show it.
+- Can be installed as an app and works offline after the first use.
 
 ## Run it
 
@@ -16,4 +18,7 @@ npm run dev
 
 Vercel builds it with `npm run build` and serves `dist`.
 
-`public/models/face_landmarker.task` is Google's MediaPipe model (Apache 2.0).
+## Credits
+
+- `public/models/face_landmarker.task` and `hair_segmenter.tflite`: Google MediaPipe, Apache 2.0.
+- `public/models/head.bin` and `public/poses`: made from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT licence, Copyright (c) 2020 USC Institute for Creative Technologies. The full licence is in `public/models/LICENSE-ICT-FaceKit.txt`. `tools/build-template.py` rebuilds the file.

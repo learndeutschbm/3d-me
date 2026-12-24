@@ -1,86 +1,131 @@
-import { EDGES, findFaces, loadDetector } from './detect.js';
-import { buildHead, guessHair, sampler } from './head.js';
+import { analyse, loadModels } from './detect.js';
 import { Viewer } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('photo');
-let viewer, current, job = 0;
+const SLOTS = [
+  { kind: 'front', name: 'Front', title: 'Look straight at the camera', hint: 'Mouth closed, bright even light, the whole head and hair in the picture.', pose: 'front' },
+  { kind: 'side', name: 'Side 1', title: 'Turn your head to one side', hint: 'Turn about halfway, until one ear shows and you can still just see both eyes.', pose: 'side1' },
+  { kind: 'side', name: 'Side 2', title: 'Now turn to the other side', hint: 'The same as before, the other way, so the other ear shows.', pose: 'side2' },
+  { kind: 'back', name: 'Back', title: 'Back of the head', hint: 'Ask someone to take it from straight behind you, at head height.', pose: 'back' },
+];
+const STEPS = { photos: 'Reading the photos', fit: 'Matching the angles', shape: 'Shaping the head', hair: 'Measuring the hair', paint: 'Blending the photos' };
+let now = 0, viewer, worker, hide, busy = false;
 
-let hide;
 const say = (text, ms) => {
   clearTimeout(hide);
   $('status').hidden = !text; $('status').textContent = text || '';
   if (ms) hide = setTimeout(say, ms);
 };
 const screen = (name) => {
-  for (const s of ['start', 'pick', 'result']) $(s).hidden = s !== name;
-  $('again').hidden = name === 'start';
+  for (const s of ['capture', 'work', 'result']) $(s).hidden = s !== name;
+  $('again').hidden = name !== 'result';
+  $('install').hidden = installed() || name === 'result';
+  scrollTo(0, 0);
 };
-const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
-const rgb = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 
-async function open(file) {
-  if (!file) return;
-  const id = ++job;
-  say('Looking for a face…');
+// ---- Taking photos
+function draw() {
+  const s = SLOTS[now], count = SLOTS.filter((x) => x.view).length;
+  $('slots').replaceChildren(...SLOTS.map((x, i) => {
+    const li = document.createElement('li'), b = document.createElement('button'), p = document.createElement('span'), n = document.createElement('span');
+    p.className = 'pic' + (x.view ? '' : ' guide'); p.style.backgroundImage = `url(${x.thumb || `/poses/${x.pose}.webp`})`;
+    n.className = 'name'; n.textContent = x.name; b.append(p, n);
+    if (x.view) { const t = document.createElement('span'); t.className = 'tick'; t.textContent = '✓'; b.append(t); }
+    if (i === now) b.setAttribute('aria-current', 'step');
+    b.setAttribute('aria-label', `${x.name}: ${x.view ? 'photo added, tap to change' : 'no photo yet'}`);
+    b.onclick = () => { now = i; say(''); draw(); };
+    li.append(b); return li;
+  }));
+  $('title').textContent = s.view ? `${s.name} photo added` : s.title;
+  $('hint').textContent = s.view ? 'Take it again if you want to change it.' : s.hint;
+  $('pose').src = s.big || `/poses/${s.pose}.webp`;
+  $('cam').setAttribute('capture', s.kind === 'back' ? 'environment' : 'user');
+  $('build').hidden = !SLOTS[0].view;
+  $('build').textContent = count === 4 ? 'Build my 3D head' : `Build with ${count} photo${count > 1 ? 's' : ''}`;
+  $('build').classList.toggle('main', count >= 3);
+}
+
+async function readPhoto(file) {
+  const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, c.width, c.height);
+  img.close();
+  return c;
+}
+function thumb(photo, v, size) {
+  const c = document.createElement('canvas'), m = v.mask; c.width = c.height = size;
+  c.getContext('2d').fillStyle = '#d5dcd3'; c.getContext('2d').fillRect(0, 0, size, size);
+  c.getContext('2d').drawImage(photo, -m.x * size / m.size, -m.y * size / m.size, photo.width * size / m.size, photo.height * size / m.size);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+async function add(file) {
+  if (!file || busy) return;
+  busy = true;
+  const slot = SLOTS[now];
+  say('Checking the photo…');
   try {
-    let img;
-    try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-    catch { say('This file could not be opened as a photo. Try a JPG or PNG.'); return; }
-    const s = Math.min(1, 2048 / Math.max(img.width, img.height));
-    canvas.width = Math.round(img.width * s); canvas.height = Math.round(img.height * s);
-    canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, canvas.width, canvas.height);
-    img.close();
-    await new Promise((r) => setTimeout(r, 30)); // let the message paint
-    const faces = await findFaces(canvas);
-    if (id !== job) return;
-    if (!faces.length) { screen('start'); say('No face found. Try a closer, brighter photo taken from the front.'); return; }
-    say('');
-    if (faces.length === 1) make(faces[0]); else choose(faces);
+    let photo;
+    try { photo = await readPhoto(file); } catch { say('This file could not be opened as a photo. Try a JPG or PNG.', 6000); return; }
+    await new Promise((r) => setTimeout(r, 30));
+    const v = await analyse(photo, slot.kind === 'back');
+    const problem = check(slot, v);
+    if (problem) { say(problem, 9000); return; }
+    slot.view = { ...v, kind: slot.kind }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
+    say(v.faceWidth < 180 ? 'Added. The face is small here, so come closer if you want more detail.' : '', 5000);
+    const next = SLOTS.findIndex((s) => !s.view);
+    if (next >= 0) now = next;
   } catch (e) {
-    console.error(e);
-    if (id === job) say('Something went wrong while making the model. Reload the page and try again.');
-  }
+    console.error(e); say('The photo could not be checked. Reload the page and try again.');
+  } finally { busy = false; draw(); }
+}
+function check(slot, v) {
+  if (v.error === 'hair') return 'No hair found in this photo. You can leave this one out.';
+  if (v.error) return slot.kind === 'side' ? 'No face found. Turn back a little, so both eyes can just be seen.' : 'No face found. Try a closer, brighter photo.';
+  if (slot.kind === 'front' && Math.abs(v.yaw) > 25) return 'Your head is turned in this photo. For this one, look straight at the camera.';
+  if (slot.kind !== 'side') return;
+  if (Math.abs(v.yaw) < 20) return 'Turn your head further, until one ear shows.';
+  const other = SLOTS.find((s) => s.kind === 'side' && s !== slot && s.view);
+  if (other && other.view.yaw * v.yaw > 0) return 'This is the same side as the other photo. Turn the other way.';
 }
 
-function bounds(face, pad) {
-  const xs = face.map((p) => p.x * canvas.width), ys = face.map((p) => p.y * canvas.height);
-  const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
-  return { x: x0 - w * pad, y: y0 - h * pad, w: w * (1 + 2 * pad), h: h * (1 + 2 * pad) };
-}
+const startWorker = () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 
-function choose(faces) {
-  screen('pick');
-  document.querySelectorAll('.face').forEach((b) => b.remove());
-  faces.sort((a, b) => a[1].x - b[1].x).forEach((f, i) => {
-    const b = bounds(f, 0.08), el = document.createElement('button');
-    el.className = 'face'; el.setAttribute('aria-label', `Face ${i + 1} from the left`);
-    Object.assign(el.style, { left: b.x / canvas.width * 100 + '%', top: b.y / canvas.height * 100 + '%', width: b.w / canvas.width * 100 + '%', height: b.h / canvas.height * 100 + '%' });
-    el.onclick = () => make(f);
-    $('stage').append(el);
-  });
-}
-
-function make(landmarks) {
-  screen('result');
-  viewer ??= new Viewer($('three'));
-  const { width, height } = canvas, crop = bounds(landmarks, 0.04);
-  const tex = document.createElement('canvas');
-  const s = Math.min(1024 / Math.max(crop.w, crop.h), 2);
-  tex.width = Math.round(crop.w * s); tex.height = Math.round(crop.h * s);
-  tex.getContext('2d').drawImage(canvas, crop.x, crop.y, crop.w, crop.h, 0, 0, tex.width, tex.height);
-  viewer.setTexture(tex);
-  const sample = sampler(canvas.getContext('2d'), width, height);
-  current = { landmarks, width, height, sample, crop, edges: EDGES };
-  $('hair').value = hex(guessHair(landmarks, width, height, sample));
-  $('depth').value = 1;
-  viewer.home();
-  rebuild();
-  if (crop.w < 160) say('The face is small in this photo, so the model will look soft.', 5000);
-}
-
-function rebuild() {
-  viewer.show(buildHead({ ...current, hair: rgb($('hair').value), depth: +$('depth').value }));
+// ---- Building, with a running clock
+const secs = (ms) => (ms / 1000).toFixed(1);
+async function build() {
+  if (busy) return;
+  busy = true; say(''); screen('work');
+  const t0 = performance.now(), names = Object.keys(STEPS);
+  let last = t0, step = 0;
+  $('steps').replaceChildren(...names.map((k) => { const li = document.createElement('li'); li.append(STEPS[k], document.createElement('time')); return li; }));
+  const rows = [...$('steps').children];
+  rows[0].className = 'on';
+  const go = (i) => {
+    const t = performance.now();
+    rows[step].className = 'ok'; rows[step].lastChild.textContent = `${secs(t - last)} s`;
+    last = t; step = i; if (rows[i]) rows[i].className = 'on';
+  };
+  const timer = setInterval(() => { $('clock').textContent = secs(performance.now() - t0); }, 100);
+  try {
+    const input = SLOTS.filter((s) => s.view).map((s) => s.view);
+    worker ??= startWorker();
+    const res = await new Promise((ok, bad) => {
+      worker.onmessage = ({ data }) => data.step ? go(names.indexOf(data.step)) : data.error ? bad(new Error(data.error)) : ok(data.done);
+      worker.onerror = (e) => bad(new Error(e.message || 'worker failed'));
+      worker.postMessage(input);
+    });
+    const total = secs(performance.now() - t0);
+    go(names.length); screen('result');
+    viewer ??= new Viewer($('three'));
+    viewer.show(res);
+    $('built').textContent = `Built in ${total} s from ${input.length} photo${input.length > 1 ? 's' : ''}`;
+    if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
+  } catch (e) {
+    console.error(e); worker?.terminate(); worker = undefined;
+    screen('capture'); say('The head could not be built. Try again, or use different photos.', 8000);
+  } finally { clearInterval(timer); busy = false; }
 }
 
 async function save(kind) {
@@ -89,13 +134,26 @@ async function save(kind) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await viewer[kind]()); a.download = `3d-me.${kind}`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  } catch (e) { console.error(e); say('The file could not be saved. Try again.', 5000); }
+  } catch (e) { console.error(e); say('The file could not be saved. Try again.', 6000); }
   btn.disabled = false;
 }
 
-for (const id of ['file', 'selfie']) $(id).onchange = (e) => { open(e.target.files[0]); e.target.value = ''; };
-$('again').onclick = () => { job++; say(''); screen('start'); };
-$('depth').oninput = $('hair').oninput = rebuild;
+// ---- Installing
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let prompt;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); prompt = e; });
+addEventListener('appinstalled', () => { prompt = undefined; $('install').hidden = true; say('3D Me is installed on your home screen.', 5000); });
+$('install').onclick = async () => {
+  if (prompt) { const p = prompt; prompt = undefined; p.prompt(); return; }
+  $('howtext').textContent = /iPhone|iPad/.test(navigator.userAgent)
+    ? 'Open this page in Safari, tap Share, then “Add to Home Screen”.'
+    : 'Open this page in Chrome, tap the ⋮ menu, then “Install app” or “Add to Home screen”.';
+  $('how').showModal();
+};
+
+for (const id of ['cam', 'gal']) $(id).onchange = (e) => { add(e.target.files[0]); e.target.value = ''; };
+$('build').onclick = build;
+$('again').onclick = () => { say(''); screen('capture'); draw(); };
 $('spin').onchange = (e) => { viewer.controls.autoRotate = e.target.checked; };
 $('glb').onclick = () => save('glb');
 $('stl').onclick = () => save('stl');
@@ -104,6 +162,16 @@ document.querySelectorAll('[data-look]').forEach((b) => b.onclick = () => {
   document.querySelectorAll('[data-look]').forEach((o) => o.setAttribute('aria-pressed', o === b));
 });
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { e.preventDefault(); open(e.dataTransfer.files[0]); });
-if (import.meta.env.DEV || location.hash === '#debug') window.app = { get viewer() { return viewer; } };
-loadDetector().catch(() => {}); // warm up; a failure is reported when a photo is opened
+addEventListener('drop', (e) => { e.preventDefault(); add(e.dataTransfer.files[0]); });
+if (location.hash === '#debug') window.app = { SLOTS, get viewer() { return viewer; } };
+screen('capture'); draw();
+loadModels().catch(() => {}); // warm up; a failure is reported when a photo is added
+worker = startWorker();
+if (import.meta.env.PROD && navigator.serviceWorker) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // Hand over what this page has already loaded, so the app opens offline from the first visit on.
+  Promise.all([navigator.serviceWorker.ready, loadModels()]).then(([r]) => {
+    const got = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => u.startsWith(location.origin));
+    r.active.postMessage([...new Set([location.origin + '/', location.origin + '/models/head.bin', ...got])]);
+  }).catch(() => {});
+}

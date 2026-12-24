@@ -3,48 +3,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>3D Me: turn a photo into a 3D head</title>
-  <meta name="description" content="Pick a photo and get a 3D head you can spin, download and print. Your photo stays on your device.">
+  <title>3D Me: turn photos into a 3D head</title>
+  <meta name="description" content="Take a front, side and back photo and get a 3D head with hair that you can spin, download and print. Photos stay on your device.">
   <meta name="theme-color" content="#e4e9e2">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <header><h1>3D Me</h1><button id="again" hidden>New photo</button></header>
+  <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="again" hidden>Edit photos</button></div></header>
   <main>
-    <section id="start">
-      <svg class="bust" viewBox="0 0 200 220" aria-hidden="true">
-        <g fill="none" stroke="currentColor" stroke-width="1.6">
-          <ellipse cx="100" cy="105" rx="72" ry="92"/><ellipse cx="100" cy="105" rx="48" ry="92"/><ellipse cx="100" cy="105" rx="18" ry="92"/>
-          <path d="M40 54q60 24 120 0M29 92q71 28 142 0M32 132q68 28 136 0M51 172q49 20 98 0"/>
-        </g>
-      </svg>
-      <h2>Turn a photo into a 3D head</h2>
-      <p>Use a clear photo, looking straight at the camera, with hair off the face.</p>
-      <div class="actions">
-        <label class="btn main">Choose a photo<input id="file" type="file" accept="image/*"></label>
-        <label class="btn">Take a selfie<input id="selfie" type="file" accept="image/*" capture="user"></label>
+    <section id="capture">
+      <ol id="slots" aria-label="Photos"></ol>
+      <div id="guide"><img id="pose" alt=""></div>
+      <h2 id="title"></h2>
+      <p id="hint"></p>
+      <div class="actions two">
+        <label class="btn main">Take photo<input id="cam" type="file" accept="image/*" capture="user"></label>
+        <label class="btn">From gallery<input id="gal" type="file" accept="image/*"></label>
       </div>
-      <p class="note">Your photo is processed on this device and never uploaded.</p>
+      <button class="btn build" id="build" hidden></button>
+      <details>
+        <summary>How it works</summary>
+        <ol>
+          <li><b>Find the face.</b> 468 points are marked on each photo, and the hair is outlined.</li>
+          <li><b>Combine the angles.</b> The same points seen from the front and the side give the true depth of the nose, cheeks and jaw.</li>
+          <li><b>Shape the head.</b> A full head with ears and neck is bent to fit those points.</li>
+          <li><b>Add the hair.</b> The hair outline in each photo sets how far the hair stands off the head.</li>
+          <li><b>Wrap the photos.</b> All photos are blended into one picture around the head.</li>
+        </ol>
+        <p>All of this runs on your device. Your photos are never uploaded.</p>
+      </details>
     </section>
-    <section id="pick" hidden>
-      <h2>Which face?</h2>
-      <div id="stage"><canvas id="photo"></canvas></div>
+    <section id="work" hidden>
+      <h2>Building your head</h2>
+      <p class="clock"><span id="clock">0.0</span> s</p>
+      <ol id="steps"></ol>
     </section>
     <section id="result" hidden>
-      <div id="view"><canvas id="three" aria-label="3D head. Drag to turn it."></canvas></div>
+      <div id="view"><canvas id="three" aria-label="3D head. Drag to turn it, pinch to zoom."></canvas><p id="built"></p></div>
       <div id="panel">
         <div class="looks" role="group" aria-label="Look">
           <button data-look="photo" aria-pressed="true">Photo</button><button data-look="clay" aria-pressed="false">Clay</button><button data-look="wire" aria-pressed="false">Mesh</button>
         </div>
-        <label class="row">Face depth<input id="depth" type="range" min="0.6" max="1.6" step="0.02" value="1"></label>
-        <label class="row">Hair colour<input id="hair" type="color"></label>
         <label class="row">Spin<input id="spin" type="checkbox"></label>
         <div class="actions"><button class="btn main" id="glb">Download 3D model (GLB)</button><button class="btn" id="stl">Download for 3D printing (STL)</button></div>
       </div>
     </section>
     <p id="status" role="status" hidden></p>
   </main>
+  <dialog id="how"><h2>Install 3D Me</h2><p id="howtext"></p><form method="dialog"><button class="btn main">OK</button></form></dialog>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
