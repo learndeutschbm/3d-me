@@ -58,6 +58,8 @@
         <label class="btn">From gallery<input id="gal" type="file" accept="image/*"></label>
       </div>
       <button class="btn build" id="build" hidden></button>
+      <div class="tidy"><button id="drop-photo" hidden>Delete this photo</button><button id="fresh" hidden>Delete all photos</button></div>
+      <div id="shelf" hidden><h3>Saved heads</h3><ul id="heads"></ul></div>
       <details>
         <summary>How it works</summary>
         <ol>
@@ -110,6 +112,8 @@
           <button class="reset" data-reset="tone">Reset colour</button>
         </div>
         <div data-page="save" hidden>
+          <h3>Keep in this app</h3>
+          <div class="actions two"><button class="btn" id="keep">Save this head</button><button class="btn" id="keep-new" hidden>Save as new</button><button class="btn danger" id="drop" hidden>Delete</button></div>
           <h3>3D print</h3>
           <div class="row"><label for="size">Height</label><span class="size"><input id="size" type="number" inputmode="decimal" min="0.5" step="0.5" value="4"><select id="unit" aria-label="Unit"><option value="25.4">inches</option><option value="10">cm</option><option value="1">mm</option></select></span></div>
           <label class="row">Flat stand<input id="stand" type="checkbox" checked></label>
@@ -134,6 +138,8 @@
     <p id="tip" role="status" aria-live="assertive"></p>
     <div class="cam-low"><button id="cam-flip" aria-label="Switch camera">Flip</button><button id="shutter" aria-label="Take the photo now"></button><button id="cam-skip" hidden>Skip</button></div>
   </section>
+  <dialog id="sure"><h2 id="sure-title"></h2><p id="sure-text"></p><form method="dialog" class="actions"><button class="btn danger" value="yes">Delete</button><button class="btn" value="no">Keep</button></form></dialog>
+  <dialog id="naming"><form method="dialog" class="actions"><label for="name-in"><b>Name of this head</b></label><input id="name-in" maxlength="30" autocomplete="off"><button class="btn main" value="yes">Save</button><button class="btn" value="no" formnovalidate>Cancel</button></form></dialog>
   <dialog id="how"><h2>Install 3D Me</h2><p id="howtext"></p><form method="dialog"><button class="btn main">OK</button></form></dialog>
   <script type="module" src="/src/main.js"></script>
 </body>

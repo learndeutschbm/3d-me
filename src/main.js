@@ -2,6 +2,7 @@ import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
 import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
+import { listHeads, loadHead, keepHead, renameHead, dropHead } from './saved.js';
 
 const $ = (id) => document.getElementById(id);
 const SLOTS = [
@@ -48,6 +49,7 @@ function draw() {
   $('build').hidden = !SLOTS[0].view;
   $('build').textContent = count === 4 ? 'Build my 3D head' : `Build with ${count} photo${count > 1 ? 's' : ''}`;
   $('build').classList.toggle('main', count >= 3);
+  $('drop-photo').hidden = !s.view; $('fresh').hidden = !count;
 }
 
 async function readPhoto(file) {
@@ -161,7 +163,7 @@ async function build() {
     const total = secs(performance.now() - t0);
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
-    viewer.show(res); fit();
+    viewer.show(res); mine = null; kept(); fit();
     $('built').textContent = `Built in ${total} s · ${res.points.toLocaleString('en')} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
@@ -189,6 +191,63 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
   document.querySelectorAll('[data-page]').forEach((p) => { p.hidden = p.dataset.page !== b.dataset.tab; });
   if (b.dataset.tab === 'save') fit();
 });
+
+// ---- Saved heads
+let mine = null; // the saved entry now on screen, if any
+const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure-title').textContent = title; $('sure-text').textContent = text; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes'); d.showModal(); });
+const askName = (old) => new Promise((ok) => { const d = $('naming'), i = $('name-in'); i.value = old; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes' ? i.value.trim() || old : null); d.showModal(); i.select(); });
+function kept() { $('keep').textContent = mine ? 'Save changes' : 'Save this head'; $('keep-new').hidden = $('drop').hidden = !mine; }
+async function shelf() {
+  const all = await listHeads().catch(() => []);
+  $('shelf').hidden = !all.length;
+  $('heads').replaceChildren(...all.map((e) => {
+    const li = document.createElement('li'), go = document.createElement('button'), pic = document.createElement('img'), text = document.createElement('span'), name = document.createElement('b'), when = document.createElement('small'), re = document.createElement('button'), del = document.createElement('button');
+    pic.src = e.thumb; pic.alt = ''; name.textContent = e.name; when.textContent = new Date(e.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); text.append(name, when);
+    go.className = 'open'; go.append(pic, text); go.setAttribute('aria-label', `Open ${e.name}`); go.onclick = () => reopen(e);
+    re.textContent = 'Rename'; re.onclick = async () => { const n = await askName(e.name); if (n) { await renameHead({ ...e, name: n }); shelf(); } };
+    del.textContent = 'Delete'; del.className = 'danger'; del.onclick = () => remove(e);
+    li.append(go, re, del); return li;
+  }));
+}
+async function remove(e) {
+  if (!await sure(`Delete “${e.name}”?`, 'This head is removed from this device. It cannot be brought back.')) return false;
+  try { await dropHead(e.id); } catch (x) { console.error(x); say('It could not be deleted. Try again.', 5000); return false; }
+  if (mine?.id === e.id) { mine = null; kept(); }
+  say(`“${e.name}” is deleted.`, 3500); shelf(); return true;
+}
+async function reopen(e) {
+  if (busy) return;
+  busy = true; say('Opening…');
+  try {
+    const h = await loadHead(e.id); if (!h) throw new Error('missing');
+    screen('result'); viewer ??= new Viewer($('three'));
+    Object.assign(viewer, { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress });
+    await viewer.show(h.res); mine = e; kept(); sync(); fit();
+    $('built').textContent = `${e.name} · ${h.res.points.toLocaleString('en')} points`; say('');
+  } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
+}
+async function keep(fresh) {
+  const count = (await listHeads().catch(() => [])).length, old = fresh ? null : mine, name = old ? old.name : await askName(`Head ${count + 1}`);
+  if (!name) return;
+  const e = { id: old?.id ?? crypto.randomUUID(), name, time: Date.now(), thumb: viewer.thumb() };
+  $('keep').disabled = true;
+  try { await keepHead(e, viewer.snapshot()); navigator.storage?.persist?.().catch(() => {}); mine = e; kept(); shelf(); say(`“${name}” is saved on this device.`, 4000); }
+  catch (x) { console.error(x); say(x?.name === 'QuotaExceededError' ? 'No space left on this device. Delete an old head first.' : 'It could not be saved. Try again.', 6000); }
+  $('keep').disabled = false;
+}
+$('keep').onclick = () => keep(false); $('keep-new').onclick = () => keep(true);
+$('drop').onclick = async () => { if (mine && await remove(mine)) { screen('capture'); draw(); } };
+const clear = (s) => { s.view = s.thumb = s.big = undefined; };
+$('drop-photo').onclick = () => { clear(SLOTS[now]); if (SLOTS[now].kind === 'front' || !SLOTS.some((s) => s.view)) turns = []; draw(); };
+$('fresh').onclick = async () => { if (!await sure('Delete all photos?', 'Your photos are removed, so you can start with a new head. Saved heads stay.')) return; SLOTS.forEach(clear); turns = []; now = 0; reset('depth'); reset('tone'); draw(); };
+// Put every slider and button where this head has it.
+function sync() {
+  document.querySelectorAll('[data-depth]').forEach((i) => { i.value = viewer.depth[i.dataset.depth] || 0; });
+  document.querySelectorAll('[data-tone]').forEach((i) => { i.value = viewer.tone[i.dataset.tone] || 0; });
+  document.querySelectorAll('[data-cloth]').forEach((i) => { i.value = viewer.dress[i.dataset.cloth]; });
+  press('look', viewer.look); press('body', viewer.dress.on ? '1' : '0'); press('build', String(viewer.dress.build)); press('pose', String(viewer.dress.pose));
+  $('dress').hidden = !viewer.dress.on; $('stand').parentElement.hidden = viewer.dress.on;
+}
 
 // ---- Full body
 async function wear(change) {
@@ -252,7 +311,7 @@ document.querySelectorAll('[data-look]').forEach((b) => b.onclick = () => {
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); if (!$('capture').hidden) add(e.dataTransfer.files[0]); });
 if (location.hash === '#debug') window.app = { SLOTS, pair, get viewer() { return viewer; } };
-screen('capture'); draw();
+screen('capture'); draw(); shelf();
 loadModels().catch(() => {}); // warm up; a failure is reported when a photo is added
 worker = startWorker();
 if (import.meta.env.PROD && navigator.serviceWorker) {

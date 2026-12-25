@@ -190,7 +190,7 @@ export class Viewer {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(res.shirt.pos, 3)); g.setIndex(new THREE.BufferAttribute(res.shirt.tris, 1)); g.computeVertexNormals();
       this.shirt = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: res.shirt.colour, roughness: 0.9 })); this.shirt.name = 'Shirt'; this.scene.add(this.shirt);
     }
-    this.bend(); this.setLook(this.look); this.home(); this.resize(); if (this.dress.on) this.setBody().catch(() => {});
+    this.bend(); this.setLook(this.look); this.home(); this.resize(); return this.dress.on ? this.setBody().then(() => this.home()).catch(() => {}) : undefined;
   }
 
   /** Colour of the loose strands, following the hair slider. */
@@ -255,6 +255,14 @@ export class Viewer {
     const { pid } = this.res, c = new Float32Array(pid.length * 3), o = new THREE.Color();
     pid.forEach((p, i) => { const d = far[p]; if (d >= 0) { const t = Math.min(1, d / 0.6); o.setHSL(0.38 * (1 - t), 0.62, 0.5 + 0.08 * t); } else o.set(0xc9d2ca); o.toArray(c, i * 3); });
     this.head.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  }
+  /** Everything needed to show this head again later. */
+  snapshot() { return { res: { ...this.res, pos: this.start.slice() }, depth: { ...this.depth }, tone: { ...this.tone }, dress: { ...this.dress }, look: this.look }; }
+  /** A small picture of what is on screen now. */
+  thumb(size = 200) {
+    this.renderer.render(this.scene, this.camera);
+    const s = this.renderer.domElement, c = document.createElement('canvas'), k = Math.min(s.width, s.height); c.width = c.height = size;
+    const g = c.getContext('2d'); g.fillStyle = '#d5dcd3'; g.fillRect(0, 0, size, size); g.drawImage(s, (s.width - k) / 2, (s.height - k) / 2, k, k, 0, 0, size, size); return c.toDataURL('image/jpeg', 0.85);
   }
   /** A framed picture of the figure, as a PNG. */
   portrait() {

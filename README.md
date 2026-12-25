@@ -13,6 +13,7 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - 3D print export (STL) at any height in inches, cm or mm with locked proportions.
 - Full body: puts the head on a clothed man in four builds and three poses, in colour, marble or bronze, ready to print.
 - Two people: compares two faces (similarity per feature, difference map) or mixes them into a cartoon child, as a picture, GLB or STL.
+- Saved heads: keep, open, rename and delete them. They stay in the browser on the device.
 - Can be installed as an app and works offline after the first use.
 
 ## Run it
