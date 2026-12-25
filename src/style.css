@@ -116,3 +116,8 @@ body.live { overflow: hidden; }
 .part meter { width: 100%; height: 14px; -webkit-appearance: none; appearance: none; background: var(--line); border: 0; border-radius: 7px; overflow: hidden; } .part meter::-webkit-meter-bar { background: var(--line); border: 0; border-radius: 7px; height: 14px; } .part meter::-webkit-meter-optimum-value { background: var(--clay); } .part meter::-moz-meter-bar { background: var(--clay); }
 #notes { margin: 12px 0 0; } #legend { display: flex; align-items: center; gap: 10px; font-size: .9rem; margin: 8px 0 0; } .scale { width: 74px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, hsl(137 62% 50%), hsl(68 62% 54%), hsl(0 62% 58%)); flex: none; }
 #page-child { display: grid; gap: 10px; } #page-child h3 { margin: 8px 0 0; font-size: 1.05rem; } #page-child .looks.three { margin: 0; } .ends { display: flex; align-items: center; gap: 8px; width: 58%; } .ends input { flex: 1; min-width: 0; } #page-child .row > input[type=range] { width: 52%; }
+#spots { position: absolute; left: 14px; right: 14px; bottom: 218px; margin: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; font-size: .85rem; font-weight: 600; }
+#spots span { padding: 3px 9px; border-radius: 99px; background: #10231fcc; color: var(--dot, #fff); }
+#spots span::before { content: '✓ '; }
+#spots [hidden] { display: none; }
+#spots [data-part=hair] { --dot: #ffc46b; } #spots [data-part=beard] { --dot: #8ff0b4; } #spots [data-part=ears] { --dot: #ff9ec4; } #spots [data-part=neck] { --dot: #9ed8ff; }

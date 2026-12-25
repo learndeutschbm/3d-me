@@ -85,6 +85,57 @@ export async function quickHair(frame) {
   return { x: (b.x0 + b.x1) / 2 / w, y: (b.y0 + b.y1) / 2 / h, tall, edge: b.y0 < h * 0.02 || b.x0 < w * 0.02 || b.x1 > w * 0.98 };
 }
 
+// Live view: where are hair, forehead, beard, ears and neck? Given as points relative to the face, so they follow it between two looks.
+export async function liveParts(frame, lm, px) {
+  const { hair } = await loadModels(), { width: w, height: h } = frame, P = (i) => [lm[i].x * w, lm[i].y * h];
+  const [ax, ay] = P(152), [bx, by] = P(10), tall = Math.hypot(bx - ax, by - ay), up = [(bx - ax) / tall, (by - ay) / tall], size = tall * 2.7;
+  const m = hairMask(hair, frame, { x: (ax + bx) / 2 + up[0] * tall * 0.2 - size / 2, y: (ay + by) / 2 + up[1] * tall * 0.2 - size / 2, size });
+  const is = (x, y) => { const a = Math.round((x - m.x) / m.size * m.w), b = Math.round((y - m.y) / m.size * m.h); return a >= 0 && b >= 0 && a < m.w && b < m.h && x >= 0 && y >= 0 && x < w && y < h && m.data[b * m.w + a] > 127; };
+  const rel = (x, y) => [(x - bx) / tall, (y - by) / tall], tops = [], brow = [], step = tall / 34;
+  let top = h;
+  for (let j = 0, y = by - tall * 0.9; y < by + tall * 0.75; y += step * 0.87, j++) for (let x = bx - tall * 1.1 + (j % 2) * step / 2; x < bx + tall * 1.1; x += step) if (is(x, y)) { tops.push(rel(x, y)); top = Math.min(top, y); }
+  // Forehead: from the highest face points up to where the hair begins.
+  const arc = [54, 103, 67, 109, 10, 338, 297, 332, 284].map(P), gap = tall / 40;
+  for (let i = 0; i < arc.length - 1; i++) for (let q = 0; q < 1; q += 0.25) {
+    const x = arc[i][0] + (arc[i + 1][0] - arc[i][0]) * q, y = arc[i][1] + (arc[i + 1][1] - arc[i][1]) * q, col = [];
+    for (let t = gap; t < tall * 0.35; t += gap) { const u = x + up[0] * t, v = y + up[1] * t; if (is(u, v)) { brow.push(...col); break; } col.push(rel(u, v)); }
+  }
+  // Skin tone of this face right now, from cheeks and nose.
+  const see = (x, y) => { const i = ((y | 0) * w + (x | 0)) * 4; return x < 0 || y < 0 || x >= w || y >= h ? null : [px[i], px[i + 1], px[i + 2]]; };
+  const lum = (c) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, mid = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+  const cheeks = [50, 280, 101, 330, 205, 425, 4, 195, 118, 347].map((i) => see(...P(i))).filter(Boolean);
+  const out = { beard: [], ears: [], neck: [] };
+  if (cheeks.length > 5) {
+    const skin = [0, 1, 2].map((k) => mid(cheeks.map((c) => c[k]))), sl = lum(skin), sum = skin[0] + skin[1] + skin[2];
+    // Same mix of red, green and blue as the cheeks; it may be darker, as in the shade of the chin.
+    const skinny = (c, low = 0.45) => { const t = c[0] + c[1] + c[2] + 1, l = lum(c) / sl; return l > low && l < 1.5 && Math.abs(c[0] / t - skin[0] / sum) < 0.055 && Math.abs(c[2] / t - skin[2] / sum) < 0.055; };
+    const dark = (c) => lum(c) < sl * 0.62;
+    const inside = (ring, x, y) => { let r = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [a, b] = ring[i], [c, d] = ring[j]; if (b > y !== d > y && x < (c - a) * (y - b) / (d - b) + a) r = !r; } return r; };
+    const oval = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109].map(P);
+    const lips = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185].map(P), nose = P(2), ear = (a, b) => [P(a), P(b)];
+    const height = (x, y) => (x - ax) * up[0] + (y - ay) * up[1], noseUp = height(...nose), half = Math.hypot(P(172)[0] - P(397)[0], P(172)[1] - P(397)[1]) / 2;
+    // Beard: dark hair in the lower face, and just under the chin.
+    let area = 0, own = 0;
+    for (let y = nose[1] - tall * 0.12; y < ay + tall * 0.14; y += step * 0.87) for (let x = Math.min(...oval.map((o) => o[0])); x < Math.max(...oval.map((o) => o[0])); x += step) {
+      const t = height(x, y), face = inside(oval, x, y); if (t > noseUp + tall * 0.12 || (!face && (t > 0 || Math.abs((x - ax) * up[1] - (y - ay) * up[0]) > half * 0.7)) || inside(lips, x, y)) continue;
+      const near = Math.hypot(x - nose[0], y - nose[1]) < tall * 0.06; if (near) continue;
+      if (face) area++; const c = see(x, y); if (c && dark(c) && face) own++; if (c && dark(c)) out.beard.push(rel(x, y));
+    }
+    if (own < area * 0.12) out.beard = []; // shadows are not a beard
+    // Ears: skin just outside the face, between eye and mouth height.
+    for (const [a, b] of [ear(127, 58), ear(356, 288)]) {
+      const dir = Math.sign((a[0] + b[0]) / 2 - (P(10)[0] + ax) / 2), turned = Math.abs(P(4)[0] - (a[0] + b[0]) / 2) / tall, found = [];
+      for (let q = 0; q < 1; q += 0.045) for (let t = 0.015; t < 0.26; t += 0.028) { const x = a[0] + (b[0] - a[0]) * q + dir * t * tall, y = a[1] + (b[1] - a[1]) * q, c = see(x, y); if (c && !is(x, y) && !inside(oval, x, y) && skinny(c, 0.4)) found.push([rel(x, y), t]); }
+      if (turned > 0.18 && found.length > 5) out.ears.push(...found.map((f) => f[0]));
+    }
+    // Neck: skin below the chin, row by row from the middle outwards.
+    for (let t = 0.05; t < 0.5; t += 0.03) for (const dir of [-1, 1]) for (let q = dir < 0 ? 0 : 1, miss = 0; q < 26 && miss < 2; q++) {
+      const x = ax - up[0] * t * tall + dir * q * step, y = ay - up[1] * t * tall, c = see(x, y); if (c && skinny(c, 0.3) && !dark(c)) out.neck.push(rel(x, y)); else if (q * step > half * 0.5) miss++;
+    }
+  }
+  return { ...out, hair: tops, forehead: brow, top: tops.length > 30 ? top / h : 1 };
+}
+
 export async function analyse(photo, isBack) {
   const { face, hair } = await loadModels();
   const { width: w, height: h } = photo, image = pixels(photo);

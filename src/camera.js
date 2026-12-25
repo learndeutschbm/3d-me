@@ -1,5 +1,5 @@
 // Live camera: shows where the face should be, reads its angle, and takes the photo by itself.
-import { loadModels, yawOf, quickHair, spread, POINTS } from './detect.js';
+import { loadModels, yawOf, quickHair, liveParts, spread, POINTS } from './detect.js';
 
 const $ = (id) => document.getElementById(id);
 const HOLD = 900; // how long the position must be right, in ms
@@ -53,7 +53,7 @@ export async function openCamera({ next, take, skip, turns }) {
   running = true; since = 0; last = undefined;
   lock = await navigator.wakeLock?.request('screen').catch(() => {});
   const video = $('video'), small = document.createElement('canvas'), g = small.getContext('2d', { willReadFrequently: true });
-  let force = false, pause = 0, shown, intro = '', shown2 = 1; // shown2: height of the visible part, in camera pixels
+  let force = false, pause = 0, shown, intro = '', shown2 = 1, top = null, looked = 0; // shown2: height of the visible part, in camera pixels
   const grab = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)); c.width = video.videoWidth * k; c.height = video.videoHeight * k; c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height); return c; };
   // Keep the steadiest reading for every few degrees of turn.
   const collect = (f, lm, frame, kind, px) => {
@@ -75,7 +75,13 @@ export async function openCamera({ next, take, skip, turns }) {
     const c = $('dots'), r = Math.min(2, devicePixelRatio); c.width = box.width * r; c.height = box.height * r;
     const d = c.getContext('2d');
     if (lm) { d.fillStyle = '#ffffffd0'; for (const [x, y] of spread((i) => [lm[i].x * c.width, lm[i].y * c.height])) d.fillRect(x - r * 0.6, y - r * 0.6, r * 1.2, r * 1.2); }
-    $('count').textContent = lm ? `${POINTS.toLocaleString('en')} points · ${1 + turns.length} angle${turns.length ? 's' : ''}` : '';
+    if (lm && top) { // hair and forehead, moved along with the face
+      const a = lm[152], b = lm[10], bx = b.x * c.width, by = b.y * c.height, tall = Math.hypot(bx - a.x * c.width, by - a.y * c.height);
+      for (const [list, colour, s] of [[top.neck, '#9ed8ff', 0.9], [top.ears, '#ff9ec4', 1.1], [top.forehead, '#ffffff', 0.8], [top.beard, '#8ff0b4', 1], [top.hair, '#ffc46b', 1]]) { d.fillStyle = colour; for (const [x, y] of list) d.fillRect(bx + x * tall - r * s, by + y * tall - r * s, r * s * 2, r * s * 2); }
+    }
+    const all = POINTS + (top ? ['hair', 'forehead', 'beard', 'ears', 'neck'].reduce((t, k) => t + top[k].length, 0) : 0);
+    $('count').textContent = lm ? `${all.toLocaleString('en')} points · ${1 + turns.length} angle${turns.length ? 's' : ''}` : '';
+    for (const e of $('spots').children) e.hidden = !lm || !(e.dataset.part === 'face' || top?.[e.dataset.part]?.length > 5);
   };
   $('shutter').onclick = () => { force = true; };
   $('cam-close').onclick = close;
@@ -120,8 +126,11 @@ export async function openCamera({ next, take, skip, turns }) {
         spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, tall: y1 - y0, top: y0 - (y1 - y0) * 0.3, yaw: yawOf(lm.map((p) => ({ x: p.x * small.width, y: p.y * small.height, z: p.z * small.width }))) };
       }
       if (spot && lm) collect(spot, lm, small, want.kind, px);
+      if (!lm) top = null;
+      else if (performance.now() - looked > 220) { top = await liveParts(small, lm, px).catch(() => null); looked = performance.now(); }
       dots(lm, small, box);
       wrong = judge(want.kind, want.otherYaw, spot, light);
+      if (!wrong && top && top.top < 0.012) wrong = mode === 'environment' ? 'Tilt the phone up a little, so all the hair shows.' : 'Lower your head a little, so all your hair shows.';
     }
     if (!running) break;
     if (!wrong && last && spot && Math.hypot(spot.x - last.x, spot.y - last.y) > 0.035) wrong = 'Hold still…';
