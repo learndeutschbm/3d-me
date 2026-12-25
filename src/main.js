@@ -190,6 +190,14 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
   if (b.dataset.tab === 'save') fit();
 });
 
+// ---- Full body
+async function wear(change) {
+  try { await viewer.setBody(change); $('stand').parentElement.hidden = viewer.dress.on; if (change.on !== undefined) $('dress').hidden = !change.on; fit(); } catch (e) { console.error(e); say('The body could not be loaded. Check your connection.', 6000); viewer.dress.on = false; press('body', '0'); }
+}
+const press = (kind, v) => document.querySelectorAll(`[data-${kind}]`).forEach((o) => o.setAttribute('aria-pressed', o.dataset[kind] === v));
+for (const kind of ['body', 'build', 'pose']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => { press(kind, b.dataset[kind]); wear(kind === 'body' ? { on: b.dataset.body === '1' } : { [kind]: +b.dataset[kind] }); });
+document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { viewer.dress[i.dataset.cloth] = i.value; viewer.body?.userData.own[i.dataset.cloth].value.set(i.value); });
+
 // ---- Print size
 let mm = 101.6; // the chosen height, always kept in millimetres
 function fit() {
@@ -252,6 +260,6 @@ if (import.meta.env.PROD && navigator.serviceWorker) {
   // Hand over what this page has already loaded, so the app opens offline from the first visit on.
   Promise.all([navigator.serviceWorker.ready, loadModels()]).then(([r]) => {
     const got = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => u.startsWith(location.origin));
-    r.active.postMessage([...new Set([location.origin + '/', location.origin + '/models/head.bin', ...got])]);
+    r.active.postMessage([...new Set([location.origin + '/', location.origin + '/models/head.bin', location.origin + '/models/body.bin', ...got])]);
   }).catch(() => {});
 }

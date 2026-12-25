@@ -121,3 +121,6 @@ body.live { overflow: hidden; }
 #spots span::before { content: '✓ '; }
 #spots [hidden] { display: none; }
 #spots [data-part=hair] { --dot: #ffc46b; } #spots [data-part=beard] { --dot: #8ff0b4; } #spots [data-part=ears] { --dot: #ff9ec4; } #spots [data-part=neck] { --dot: #9ed8ff; }
+#dress .small { margin: 10px 0 4px; font-weight: 600; font-size: .9rem; } input[type=color] { width: 64px; height: 36px; padding: 2px; border: 1px solid #a9bab1; border-radius: 10px; background: none; }
+#panel .looks.tabs { grid-template-columns: repeat(5, 1fr); } [data-page=view] .looks { grid-template-columns: repeat(5, 1fr); } [data-page=view] .looks button { padding: 9px 2px; font-size: .92rem; }
+[data-page=body] .looks { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); } [data-page=body] .looks button { padding: 9px 4px; font-size: .95rem; } [data-page=body] .looks button[aria-pressed=true] { background: var(--clay); color: #fff; }

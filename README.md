@@ -10,7 +10,8 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Runs fully in the browser. Photos are never uploaded, and `vercel.json` blocks requests to other sites.
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.
 - Sliders for depth (nose, brow, eyes, cheeks, lips, chin) and colour.
-- 3D print export (STL) at any height in inches, cm or mm with locked proportions, and an optional flat stand.
+- 3D print export (STL) at any height in inches, cm or mm with locked proportions.
+- Full body: puts the head on a clothed man in four builds and three poses, in colour, marble or bronze, ready to print.
 - Two people: compares two faces (similarity per feature, difference map) or mixes them into a cartoon child, as a picture, GLB or STL.
 - Can be installed as an app and works offline after the first use.
 
@@ -27,3 +28,4 @@ Vercel builds it with `npm run build` and serves `dist`.
 
 - `public/models/face_landmarker.task` and `hair_segmenter.tflite`: Google MediaPipe, Apache 2.0.
 - `public/models/head.bin` and `public/poses`: made from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT licence, Copyright (c) 2020 USC Institute for Creative Technologies. The full licence is in `public/models/LICENSE-ICT-FaceKit.txt`. `tools/build-template.py` rebuilds the file.
+- `public/models/body.bin`: made from the [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, targets and rig, CC0. `tools/build-body.py` rebuilds the file.

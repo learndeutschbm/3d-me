@@ -18,12 +18,21 @@ export const DEPTHS = {
   chin: { name: 'Chin', at: bump(0, -7.3, 10, 2.8, 1.8, 3), reach: 1.5 },
 };
 
+// The body: clothed, in several builds and poses. Loaded only when somebody wants it.
+let bodies;
+export const loadBody = () => bodies ??= fetch('/models/body.bin').then(async (r) => {
+  if (!r.ok) throw new Error('body.bin ' + r.status);
+  const b = await r.arrayBuffer(), [n, ni, nb, np] = new Uint32Array(b, 0, 4), o1 = 16 + nb * np * 12, o2 = o1 + ni * 2;
+  return { n, nb, np, neck: new Float32Array(b, 16, nb * np * 3), tris: new Uint16Array(b.slice(o1, o2)), pos: (k) => Float32Array.from(new Int16Array(b.slice(o2 + k * n * 6, o2 + (k + 1) * n * 6)), (x) => x / 100), field: new Int8Array(b, o2 + nb * np * n * 6, n * 4) };
+}).catch((e) => { bodies = undefined; throw e; });
+const SIZE = 0.865; // head and body in natural proportion
+
 export class Viewer {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(24, 1, 1, 400);
+    this.camera = new THREE.PerspectiveCamera(24, 1, 1, 1200);
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, enablePan: false, minDistance: 26, maxDistance: 130, autoRotateSpeed: 2.6 });
     const key = new THREE.DirectionalLight(0xfff6ec, 1.35), rim = new THREE.DirectionalLight(0xdfeaff, 0.5);
@@ -33,6 +42,9 @@ export class Viewer {
     this.clay = new THREE.MeshStandardMaterial({ color: 0xd98a66, roughness: 0.85 });
     this.wire = new THREE.MeshBasicMaterial({ color: 0x1f3a34, wireframe: true });
     this.heat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    this.marble = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.42 });
+    this.bronze = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.38, metalness: 0.35, emissive: 0x24130a });
+    this.dress = { on: false, build: 1, pose: 0, shirt: '#3f5f8f', trousers: '#2c303a', shoes: '#2a1d17' };
     this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, eyes: 0, hair: 0 };
     this.home();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
@@ -48,8 +60,52 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
   }
   home() {
-    const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox), y = b ? (b.min.y + b.max.y) / 2 : 0.6;
-    this.camera.position.set(0, y + 1.5, b ? 60 * Math.max(1, (b.max.x - b.min.x) / 21, (b.max.y - b.min.y) / 30) : 60); this.controls.target.set(0, y, 0);
+    const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox.clone());
+    if (b && this.body) b.union(this.body.geometry.boundingBox.clone().translate(this.body.position));
+    const y = b ? (b.min.y + b.max.y) / 2 - (this.body ? 8 : 0) : 0.6, far = b ? 60 * Math.max(1, (b.max.x - b.min.x) / (this.body ? 32 : 21), (b.max.y - b.min.y) / (this.body ? 27.5 : 30)) : 60;
+    this.controls.maxDistance = Math.max(130, far * 1.6); this.controls.target.set(0, y, 0); this.camera.position.set(0, y + (this.body ? 6 : 1.5), far);
+  }
+
+  /** Put the head on a body, change it, or take it off. */
+  async setBody(change = {}) {
+    const was = this.dress.on; Object.assign(this.dress, change);
+    const data = this.dress.on ? await loadBody() : null;
+    if (!this.head) return;
+    if (this.body) { this.scene.remove(this.body); this.body.geometry.dispose(); this.body.userData.paint.dispose(); this.body = null; }
+    if (data && this.dress.on) {
+      const k = +this.dress.build * data.np + +this.dress.pose, g = new THREE.BufferGeometry(), p = data.pos(k), neck = data.neck.subarray(k * 3, k * 3 + 3);
+      // The stump of the neck hides inside the neck of the head.
+      for (let i = 0; i < data.n; i++) { const f = data.field[i * 4 + 2] / 100; if (f > 0 && data.field[i * 4 + 3] > 0) { const t = Math.min(1, f / 0.4), s = 1 - 0.5 * t * t * (3 - 2 * t); p[i * 3] = neck[0] + (p[i * 3] - neck[0]) * s; p[i * 3 + 2] = neck[2] + 0.6 + (p[i * 3 + 2] - neck[2] - 0.6) * s; } }
+      g.setAttribute('position', new THREE.BufferAttribute(p.map((x) => x * SIZE), 3)); g.setAttribute('field', new THREE.BufferAttribute(Float32Array.from(data.field, (x) => x / 100), 4));
+      g.setIndex(new THREE.BufferAttribute(data.tris, 1)); g.computeVertexNormals();
+      // A round base to stand on, part of the figure.
+      const base = this.plinth(g); g.computeBoundingBox(); g.boundingBox.min.y -= 5;
+      const c = (x) => new THREE.Color(x), s = this.res.look.skin, mat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+      const own = { shirt: { value: c(this.dress.shirt) }, trousers: { value: c(this.dress.trousers) }, shoes: { value: c(this.dress.shoes) }, bare: { value: new THREE.Color().setRGB(s[0] / 255, s[1] / 255 * 0.985, s[2] / 255 * 0.95, THREE.SRGBColorSpace) } };
+      mat.onBeforeCompile = (q) => {
+        Object.assign(q.uniforms, own);
+        q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 field; varying vec4 vField;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvField = field;');
+        q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vField; uniform vec3 shirt; uniform vec3 trousers; uniform vec3 shoes; uniform vec3 bare;')
+          .replace('#include <map_fragment>', `float skin = max(vField.y, vField.z);
+            diffuseColor.rgb = vField.w < 0.0 ? shoes : skin > 0.0 ? bare : vField.x > 0.0 ? shirt : trousers;
+            float seam = skin > -0.5 ? abs(skin) : 1.0; if (vField.w > 0.0) diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 0.05, min(seam, abs(vField.x)));`);
+      };
+      this.body = new THREE.Mesh(g, mat); this.body.name = 'Body'; this.body.userData = { paint: mat, own };
+      this.body.position.set(0, -7.2 - (neck[1] + 4.6) * SIZE, this.neckAt().z - (neck[2] + 0.6) * SIZE);
+      base.position.y = 0; this.body.add(base); this.scene.add(this.body);
+    }
+    this.bend(); this.setLook(this.look); if (was !== this.dress.on) this.home();
+  }
+  plinth(g) {
+    const b = new THREE.Box3(), p = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (v.y < 6) b.expandByPoint(v); }
+    const r = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 + 3.5, foot = new THREE.CylinderGeometry(r, r + 1.2, 5.12, 96); foot.translate(0, -2.44, (b.min.z + b.max.z) / 2);
+    const m = new THREE.Mesh(foot, new THREE.MeshStandardMaterial({ color: 0x4a4d50, roughness: 0.7 })); m.name = 'Base'; return m;
+  }
+  /** Middle and half size of the cut below the neck. */
+  neckAt() {
+    const { uv, base, pid, index } = this.res, P = this.start, ring = new THREE.Box3(), p = new THREE.Vector3();
+    for (const i of index) if (Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4) ring.expandByPoint(p.fromArray(P, pid[i] * 3));
+    const c = ring.getCenter(new THREE.Vector3()), r = ring.getSize(new THREE.Vector3()).multiplyScalar(0.5); return { z: c.z, x: c.x, y: ring.max.y, rx: r.x, rz: r.z };
   }
 
   show(res) {
@@ -134,7 +190,7 @@ export class Viewer {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(res.shirt.pos, 3)); g.setIndex(new THREE.BufferAttribute(res.shirt.tris, 1)); g.computeVertexNormals();
       this.shirt = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: res.shirt.colour, roughness: 0.9 })); this.shirt.name = 'Shirt'; this.scene.add(this.shirt);
     }
-    this.bend(); this.setLook(this.look); this.home(); this.resize();
+    this.bend(); this.setLook(this.look); this.home(); this.resize(); if (this.dress.on) this.setBody().catch(() => {});
   }
 
   /** Colour of the loose strands, following the hair slider. */
@@ -151,6 +207,9 @@ export class Viewer {
     const { pid, uv, base, skinTris } = this.res, pos = this.solid.attributes.position.array;
     pos.set(this.start);
     for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; const [x, y, z] = DEPTHS[k].way || [0, 0, 1]; for (let i = 0; i < f.length; i++) if (f[i]) { const m = f[i] * v; pos[i * 3] += x * m; pos[i * 3 + 1] += y * m; pos[i * 3 + 2] += z * m; } }
+    if (this.body) { // the neck narrows into the collar
+      const n = this.neckAt(); for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] < -10.5 && this.res.hair[i / 3] < 0.3) { const t = Math.min(1, (-10.5 - pos[i + 1]) / 4), k = 1 - t * t * (3 - 2 * t) * Math.max(0, 1 - 6.3 / n.rx); pos[i] = n.x + (pos[i] - n.x) * k; pos[i + 2] = n.z + (pos[i + 2] - n.z) * k; }
+    }
     if (this.locks) { const s = this.res.strands, o = this.locks.geometry.attributes.position; for (let i = 0; i < s.root.length; i++) { const j = s.root[i] * 3; for (let k = 0; k < 3; k++) o.array[i * 3 + k] = s.pos[i * 3 + k] + pos[j + k] - this.start[j + k]; } o.needsUpdate = true; }
     this.solid.setIndex(this.shade); this.solid.computeVertexNormals(); this.solid.setIndex(this.sealed); // shade without the flat base
     const nor = this.solid.attributes.normal.array, g = this.head.geometry, P = g.attributes.position.array, N = g.attributes.normal.array;
@@ -179,6 +238,7 @@ export class Viewer {
   }
 
   clear() {
+    if (this.body) { this.scene.remove(this.body); this.body.geometry.dispose(); this.body = null; }
     for (const m of [this.head, this.fur, this.locks, this.shirt]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
     this.fur?.material.dispose(); this.locks?.material.dispose(); this.locks = null; this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
   }
@@ -186,6 +246,7 @@ export class Viewer {
     this.look = look;
     if (!this.head) return;
     this.head.material = look === 'photo' ? this.skin : this[look];
+    if (this.body) { this.body.material = look === 'photo' ? this.body.userData.paint : this[look]; const b = this.body.children[0]; b.userData.own ??= b.material; b.material = look === 'photo' ? b.userData.own : this[look]; }
     if (this.fur) this.fur.visible = look === 'photo'; if (this.locks) this.locks.visible = look === 'photo';
     if (this.shirt) { this.shirt.material = look === 'photo' ? new THREE.MeshStandardMaterial({ color: this.res.shirt.colour, roughness: 0.9 }) : this[look]; }
   }
@@ -214,13 +275,20 @@ export class Viewer {
     const g = this.head.geometry.clone(); g.deleteAttribute('hair');
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head';
     const all = new THREE.Group(); all.add(m); if (this.shirt) all.add(this.shirt.clone());
+    if (this.body) {
+      const o = this.body.userData.own, f = this.body.geometry.attributes.field, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field');
+      for (let i = 0; i < f.count; i++) (f.getW(i) < 0 ? o.shoes : Math.max(f.getY(i), f.getZ(i)) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
+      h.setAttribute('color', new THREE.BufferAttribute(c, 3)); const w = new THREE.Mesh(h, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), p = this.body.children[0], b = new THREE.Mesh(p.geometry, p.userData.own || p.material);
+      w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); all.add(w);
+    }
     all.scale.setScalar(0.01); // centimetres to metres
     return new Blob([await new GLTFExporter().parseAsync(all, { binary: true })], { type: 'model/gltf-binary' });
   }
   /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
   printable(stand) {
     const parts = [this.solid.clone()];
-    if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
+    if (this.body) for (const m of [this.body, this.body.children[0]]) { const g = m.geometry.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
+    else    if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
     else if (stand) {
       const { uv, base, pid, index } = this.res, P = this.solid.attributes.position.array, ring = new THREE.Box3(), p = new THREE.Vector3();
       const isBase = (i) => Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4;
