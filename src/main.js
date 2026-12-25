@@ -1,6 +1,6 @@
 import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
-import { loadBody, natural, TOPS, BOTTOMS, SHOES } from './figure.js';
+import { loadBody, natural, TOPS, BOTTOMS, SHOES, CLOTHS } from './figure.js';
 import { measureBody, readBody } from './measure.js';
 import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
@@ -297,12 +297,18 @@ function syncEyes() { $('open-eyes').checked = !!viewer.eyes; $('iris-row').hidd
 const hairStyle = (k) => relook(k, viewer.eyes || null, k === 'own' ? '' : 'Changing the hair…');
 $('open-eyes').onchange = (e) => relook(viewer.hair || 'own', e.target.checked ? $('iris').value : null, e.target.checked ? 'Opening the eyes…' : '');
 $('iris').onchange = () => relook(viewer.hair || 'own', $('iris').value, 'Changing the eyes…');
+// Wrapped clothes bring their own colours; the earlier ones come back afterwards.
+function wrap(k) {
+  const d = viewer.dress, was = CLOTHS[d.bottom], now = CLOTHS[k], plain = was ? d.plain || {} : { shirt: d.shirt, trousers: d.trousers, trim: d.trim };
+  if (!was && !now) return { bottom: k };
+  return { bottom: k, plain: now ? plain : null, ...plain, ...(now || {}), ...(k === 'saree' && d.top === 'long' ? { top: 'tee' } : {}) };
+}
 chips($('styles'), 'hairIs', HAIR, hairStyle);
-for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear({ [kind]: k }));
+for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear(kind === 'bottom' ? wrap(k) : { [kind]: k }));
 document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () => {
   const f = b.dataset.figure, d = viewer.dress; if (f === 'head') return wear({ on: false });
   const other = d.sex !== f, seen = other && bodyPhotos.front && d.size;
-  await wear({ on: true, sex: f, size: other ? d.size && { height: d.size.height } : d.size, ...(other && f === 'man' ? { ...(d.footwear === 'heels' ? { footwear: 'shoes' } : {}), ...(/skirt|maxi/.test(d.bottom) ? { bottom: 'trousers' } : {}) } : {}) });
+  await wear({ on: true, sex: f, size: other ? d.size && { height: d.size.height } : d.size, ...(other && f === 'man' ? { ...(d.footwear === 'heels' ? { footwear: 'shoes' } : {}), ...(/skirt|maxi|saree/.test(d.bottom) ? wrap('trousers') : {}) } : {}) });
   if (seen) await remeasure(d.size?.height);
 });
 for (const kind of ['build', 'pose']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => wear({ [kind]: +b.dataset[kind], ...(kind === 'build' && viewer.dress.size ? { size: { height: viewer.dress.size.height } } : {}) }));
@@ -316,7 +322,7 @@ async function syncBody() {
   const d = viewer.dress, on = d.on;
   $('dress').hidden = !on; $('parts-go').hidden = !on; $('stand').parentElement.hidden = on;
   press('figure', on ? d.sex : 'head'); press('build', String(d.build)); press('pose', String(d.pose)); press('top', d.top || 'long'); press('bottom', d.bottom || 'trousers'); press('footwear', d.footwear || 'shoes'); press('hairIs', viewer.hair || 'own');
-  for (const i of document.querySelectorAll('[data-cloth]')) { const k = i.dataset.cloth, own = viewer.body?.userData.own; i.value = k === 'skin' ? (own ? '#' + own.bare.value.getHexString() : i.value) : d[k]; }
+  for (const i of document.querySelectorAll('[data-cloth]')) { const k = i.dataset.cloth, own = viewer.body?.userData.own; i.value = k === 'skin' ? (own ? '#' + own.bare.value.getHexString() : i.value) : d[k] || '#c9a24a'; } $('trim-box').hidden = !CLOTHS[d.bottom];
   if (!on) return;
   const n = natural(await loadBody(), d), s = d.size || {}; $('tall').value = Math.round(n.height);
   document.querySelectorAll('[data-size]').forEach((i) => { const k = i.dataset.size; i.value = Math.round(s[k] || s.seen?.[k] || n[k]); });
