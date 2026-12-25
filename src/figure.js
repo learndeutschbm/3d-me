@@ -35,11 +35,24 @@ function profile(D, k0) {
   known.set(k0, r); return r;
 }
 
+// ---- Legs, on the sizes of real people: around the leg in cm, by height (0 the floor, 1 the crotch).
+const LONG = 0.945; // the ready-made legs are a little long
+const UP = [0.07, 0.12, 0.17, 0.26, 0.36, 0.44, 0.5, 0.57, 0.7, 0.84, 0.95];
+const BARE = [25, 23, 24.5, 32, 37.5, 36.5, 37.5, 41, 49, 55, 57.5];
+const DEEP = [1.25, 1.2, 1.14, 1.06, 1.06, 1.08, 1.06, 1.04, 1.03, 1.03, 1.03]; // depth against width
+const BACK = [-0.5, -0.4, -0.5, -1.1, -1.3, -0.6, 0.3, 0.6, 0.5, 0.2, 0]; // the calf sits behind the shin, the knee in front
+const CLOTH = { trousers: [41, 41, 41.5, 43, 44.5, 45, 46, 48.5, 54.5, 60, 61], slim: [29, 28, 29, 35.5, 41, 40.5, 41.5, 45, 53, 59, 61], wide: [62, 62, 61, 59, 57, 56, 55.5, 56, 59, 62, 62], shorts: [41, 41, 41, 45, 48, 50, 53, 56, 59.5, 61.5, 61.5] };
+const FULL = { man: [0.92, 1, 1.07, 1.15], woman: [0.92, 0.99, 1.05, 1.16] };
+const legSize = (d, tall, u, cloth, S = {}) => {
+  const k = FULL[d.sex][+d.build] * (0.35 + 0.65 * tall / TALL[d.sex]) * (d.sex === 'woman' ? 0.95 + 0.07 * smooth(0.5, 0.85, u) : 1), own = u > 0.62 ? S.t || 1 : u > 0.42 ? (S.c || 1) + ((S.t || 1) - (S.c || 1)) * smooth(0.42, 0.62, u) : S.c || 1, base = blend(UP, cloth ? CLOTH[cloth] || CLOTH.trousers : BARE, u);
+  return base * k * (1 + (own - 1) * smooth(0.1, 0.3, u));
+};
+
 /** The measurements this body has when nothing is entered, in real centimetres. */
 export function natural(D, d) {
   const q = profile(D, index(D, d)), tall = d.size?.height || TALL[d.sex], s = scaleOf(q, d, tall);
   const cm = (v) => v * s.body / s.unit;
-  return { height: tall, chest: cm(around(q.levels[1].w, q.levels[1].d)), waist: cm(around(q.levels[3].w, q.levels[3].d)), hips: cm(around(q.levels[6].w, q.levels[6].d)), leg: cm(q.marks.crotchY), hip: cm(q.marks.hipY), shoulders: cm(q.marks.shoulderX * 2), levels: q.levels.map((l) => ({ w: cm(l.w), d: cm(l.d) })), thigh: cm(q.thigh.w), calf: cm(q.calf.w) };
+  return { height: tall, chest: cm(around(q.levels[1].w, q.levels[1].d)), waist: cm(around(q.levels[3].w, q.levels[3].d)), hips: cm(around(q.levels[6].w, q.levels[6].d)), leg: cm(q.marks.crotchY * LONG), hip: cm(q.marks.crotchY * LONG + (q.marks.hipY - q.marks.crotchY) * (q.chin - q.marks.crotchY * LONG) / (q.chin - q.marks.crotchY)), shoulders: cm(q.marks.shoulderX * 2), levels: q.levels.map((l) => ({ w: cm(l.w), d: cm(l.d) })), thigh: legSize(d, tall, 0.78, 'trousers') / Math.PI * 0.985, calf: legSize(d, tall, 0.4, 'trousers') / Math.PI * 0.965 };
 }
 function scaleOf(q, d, tall) { const unit = HEAD / (REAL[d.sex] * (0.5 + 0.5 * tall / TALL[d.sex])); return { unit, body: (tall * unit - HEAD) / q.chin }; } // unit: figure cm for one real cm
 
@@ -91,6 +104,8 @@ function footwear(heel, toe, ankle, style, leg) {
   return { parts, lift };
 }
 
+const lineOf = (slices) => (side, u) => { const s = slices[side], q = Math.max(0, Math.min(s.length - 1.001, u * (s.length - 1))), i = q | 0, t = q - i, r = {}; for (const k in s[i]) r[k] = s[i][k] * (1 - t) + s[i + 1][k] * t; return r; };
+
 /** The finished body: points, landmarks and scale. */
 export function shapeBody(D, d) {
   const k0 = index(D, d), q = profile(D, k0), k = k0 + +d.pose, p = D.pos(k), m = marksOf(D, k), f = D.field, S = d.size || {}, tall = S.height || TALL[d.sex], { unit, body } = scaleOf(q, d, tall), own = natural(D, d);
@@ -102,7 +117,7 @@ export function shapeBody(D, d) {
   const wide = S.shoulders ? Math.min(1.4, Math.max(0.75, S.shoulders / own.shoulders)) : 1 + (kw[1] - 1) * 0.4;
   const thigh = Math.min(2, Math.max(0.6, S.thigh ? S.thigh / own.thigh : kw[6])), calf = Math.min(1.7, Math.max(0.65, S.calf ? S.calf / own.calf : 1 + (kw[6] - 1) * 0.4));
   // Legs and trunk share the height below the chin.
-  const legs = S.leg ? Math.min(1.25, Math.max(0.78, S.leg / own.leg)) : 1, trunk = (q.chin - m.crotchY * legs) / (q.chin - m.crotchY), Y = (y) => y < m.crotchY ? y * legs : m.crotchY * legs + (y - m.crotchY) * trunk;
+  const legs = S.leg ? Math.min(1.25, Math.max(0.78, S.leg / own.leg)) * LONG : LONG, trunk = (q.chin - m.crotchY * legs) / (q.chin - m.crotchY), Y = (y) => y < m.crotchY ? y * legs : m.crotchY * legs + (y - m.crotchY) * trunk;
   const span = m.shoulderY - m.hipY, xs = [-0.25, ...LEVELS], ws = [1, ...kw], ds = [1, ...kd], sx = m.shoulderX * (wide - 1), sy = Y(m.shoulderY) - m.shoulderY;
   // Middle of the leg at every height.
   const mid = Array.from({ length: 24 }, () => [0, 0, 0]); for (let i = 0; i < D.n; i++) { const y = p[i * 3 + 1]; if (y < m.crotchY && f[i * 7 + 4] < 0.12) { const c = mid[Math.min(23, y / m.crotchY * 24 | 0)]; c[0] += Math.abs(p[i * 3]); c[1] += p[i * 3 + 2]; c[2]++; } }
@@ -114,7 +129,7 @@ export function shapeBody(D, d) {
     if (f[i * 7 + 5] < 0) { X = x + side * legAt(y)[0] * (hipW - 1) * 0.6; Z = z; } // shoes keep their size
     else if (y >= m.crotchY) { const t = (m.shoulderY - y) / span, a = blend(xs, ws, t), b = blend(xs, ds, t); X = x * a; Z = zc + (z - zc) * b; }
     else {
-      const [cx, cz] = legAt(y), up = y / m.crotchY, shift = 0.6 + 0.4 * smooth(0.6, 1, up), r = up > 0.75 ? thigh + (hipW - thigh) * smooth(0.75, 1, up) : up > 0.45 ? calf + (thigh - calf) * smooth(0.45, 0.75, up) : 1 + (calf - 1) * smooth(0.1, 0.4, up), r2 = r + (hipD - hipW) * smooth(0.8, 1, up);
+      const [cx, cz] = legAt(y), up = y / m.crotchY, shift = 0.6 + 0.4 * smooth(0.6, 1, up), r = 1 + (hipW - 1) * smooth(0.8, 1, up), r2 = r + (hipD - hipW) * smooth(0.8, 1, up);
       const Cx = side * cx * (1 + (hipW - 1) * shift), Cz = zc + (cz - zc) * (1 + (hipD - 1) * smooth(0.7, 1, up)); X = Cx + (x - side * cx) * r; Z = Cz + (z - cz) * r2;
     }
     p[i * 3] = (X + (x + side * sx - X) * arm) * body; p[i * 3 + 1] = (Y(y) + (y + sy - Y(y)) * arm) * body; p[i * 3 + 2] = (Z + (z - Z) * arm) * body;
@@ -125,17 +140,30 @@ export function shapeBody(D, d) {
   for (let i = 0; i < D.n; i++) {
     const t = f[i * 7 + 6]; if (t < 0.01 || f[i * 7 + 5] < 0) continue;
     const w = f[i * 7 + 3], bare = Math.max(smooth(-0.06, 0.03, f[i * 7 + 1] + cut), hem ? smooth(-0.06, 0.03, hem - w) * (w < 9 ? 1 : 0) : 0), legs = w < 8 && f[i * 7] < 0.05;
-    let r = -bare * (w < 8 ? 1.12 : 0.9) * (w < 0 ? 0 : 1);
-    if (legs && !bare && bottom === 'slim') r = -0.62 * smooth(kneeUp + 4, kneeUp + 1.5, w) * smooth(-0.1, 0.2, w);
+    const r = legs || w < 8 ? 0 : -bare * 0.75;
     if (r) for (let k = 0; k < 3; k++) p[i * 3 + k] += no[i * 3 + k] * t * 10 * body * r;
   }
-  // Middle of each lower leg after all changes: for wide trousers, and to tuck the feet into the shoes.
-  const lower = [1, -1].map((s) => { const c = Array.from({ length: 13 }, () => [0, 0, 0, 0]); for (let i = 0; i < D.n; i++) { const w = f[i * 7 + 3]; if (f[i * 7 + 5] < 0 || w > 6 || w < -0.12 || Math.sign(p[i * 3]) !== s) continue; const q = c[Math.max(0, Math.min(12, Math.round(w * 2)))]; q[0] += p[i * 3]; q[1] += p[i * 3 + 1]; q[2] += p[i * 3 + 2]; q[3]++; } return c.map((q) => q.slice(0, 3).map((v) => v / (q[3] || 1))); });
+  // Every slice of each leg gets its size: bare skin below the hem, cloth above it.
+  const cy = Y(m.crotchY) * body, R = 30, slices = [1, -1].map((side) => {
+    const box = Array.from({ length: R + 1 }, () => [1e9, -1e9, 1e9, -1e9]);
+    for (let k = 0; k < D.tris.length; k += 3) for (let e = 0; e < 3; e++) {
+      const a = D.tris[k + e], b = D.tris[k + (e + 1) % 3]; if (f[a * 7 + 4] > 0.1 || f[b * 7 + 4] > 0.1 || f[a * 7 + 5] < 0) continue;
+      const ya = p[a * 3 + 1] / cy * R, yb = p[b * 3 + 1] / cy * R, lo = Math.ceil(Math.min(ya, yb)), hi = Math.min(R, Math.floor(Math.max(ya, yb)));
+      for (let q = Math.max(0, lo); q <= hi; q++) { const t = ya === yb ? 0 : (q - ya) / (yb - ya), x = p[a * 3] + (p[b * 3] - p[a * 3]) * t, z = p[a * 3 + 2] + (p[b * 3 + 2] - p[a * 3 + 2]) * t; if (x * side < 0) continue; const s = box[q]; s[0] = Math.min(s[0], x); s[1] = Math.max(s[1], x); s[2] = Math.min(s[2], z); s[3] = Math.max(s[3], z); }
+    }
+    const from = Math.ceil(0.13 * R); // below that the ready-made foot begins
+    for (let q = 0; q < from; q++) box[q] = box[from]; for (let q = 1; q <= R; q++) if (box[q][1] < box[q][0]) box[q] = box[q - 1];
+    return box.map(([a, b, c, e]) => ({ x: (a + b) / 2, z: (c + e) / 2, w: b - a, d: e - c }));
+  });
+  const more = { t: thigh, c: calf }, cloth = bareLegs ? 'slim' : bottom, dwn = lineOf(slices);
   for (let i = 0; i < D.n; i++) {
-    const w = f[i * 7 + 3]; if (f[i * 7 + 5] < 0 || w > 6) continue;
-    const c = lower[p[i * 3] > 0 ? 0 : 1], a = Math.max(0, Math.min(11.99, w * 2)), q = a | 0, u = a - q, cx = c[q][0] * (1 - u) + c[q + 1][0] * u, cz = c[q][2] * (1 - u) + c[q + 1][2] * u;
-    if (bottom === 'wide') { const k = 1 + 0.6 * smooth(kneeUp + 2.5, 0.4, w); p[i * 3] = cx + (p[i * 3] - cx) * k; p[i * 3 + 2] = cz + (p[i * 3 + 2] - cz) * k; }
-    const t = hem ? smooth(0.1, -0.1, w) : smooth(-0.22, -0.4, w); if (t) { p[i * 3] += (c[0][0] - p[i * 3]) * t * 0.8; p[i * 3 + 2] += (c[0][2] - p[i * 3 + 2]) * t * 0.8; p[i * 3 + 1] += (Math.max(c[0][1] - 6.5 * body, 1) + (p[i * 3 + 1] - c[0][1]) * 0.12 - p[i * 3 + 1]) * t; }
+    const y = p[i * 3 + 1], u = y / cy; if (f[i * 7 + 5] < 0 || f[i * 7 + 4] > 0.1 || u > 1.03) continue;
+    const s = dwn(p[i * 3] >= 0 ? 0 : 1, u), w = f[i * 7 + 3], skin = hem ? smooth(-0.05, 0.04, hem - w) : 0, on = 1 - smooth(0.86, 1.03, u), v = Math.max(0.07, u);
+    const g = (legSize(d, tall, v, null, more) * skin + (skin < 1 ? legSize(d, tall, v, cloth, more) * (1 - skin) : 0)) * unit, ratio = 1 + (blend(UP, DEEP, v) - 1) * (skin * 0.7 + 0.3), W = 2 * g / Math.PI / (1 + ratio) * 0.99, dp = W * ratio, side = s.x >= 0 ? 1 : -1;
+    const cx = side * Math.max(Math.abs(s.x), W / 2 + 0.25), cz = s.z + blend(UP, BACK, v) * unit * (0.45 + 0.55 * skin), nx = cx + (p[i * 3] - s.x) * W / s.w, nz = cz + (p[i * 3 + 2] - s.z) * dp / s.d;
+    p[i * 3] += (nx - p[i * 3]) * on; p[i * 3 + 2] += (nz - p[i * 3 + 2]) * on;
+    // Feet go into the shoes.
+    const t = hem ? smooth(0.1, -0.1, w) : smooth(-0.24, -0.34, w); if (t) { p[i * 3] += (cx - p[i * 3]) * t * 0.35; p[i * 3 + 2] += (cz - p[i * 3 + 2]) * t * 0.45; const end = hem ? Math.max(m.ankleY * LONG * body - 6.5 * body, 1) : (m.ankleY * LONG - 3.1) * body; p[i * 3 + 1] += (end + (y - m.ankleY * LONG * body) * 0.12 - y) * t; }
   }
   // The body itself without its ready-made shoes; new parts are added behind it.
   const first = D.field.findIndex((v, i) => i % 7 === 5 && v < 0), nb = (first - 5) / 7, P = Array.from(p.subarray(0, nb * 3)), F = Array.from({ length: nb * 4 }, (_, i) => f[(i >> 2) * 7 + (i & 3)]), K = new Array(nb).fill(1), T = []; for (let k = 0; k < D.tris.length; k += 3) if (D.tris[k] < nb) T.push(D.tris[k], D.tris[k + 1], D.tris[k + 2]);

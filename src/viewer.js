@@ -60,7 +60,7 @@ export class Viewer {
     if (what === 'in' || what === 'out') { off.setLength(Math.min(c.maxDistance, Math.max(c.minDistance, far * (what === 'in' ? 0.72 : 1.39)))); this.camera.position.copy(t).add(off); }
     else if (what === 'up' || what === 'down') { const d = far * 0.13 * (what === 'up' ? 1 : -1); t.y += d; this.camera.position.y += d; }
     else if (what === 'head') go(1.5, 62);
-    else if (this.body) { const top = -8, low = this.body.position.y, h = top - low; if (what === 'chest') go(top - h * 0.22, 105); if (what === 'legs') go(low + h * 0.3, 150); if (what === 'feet') go(low + h * 0.07, 70); if (what === 'all') this.home(); }
+    else if (this.body) { const top = -8, low = this.body.position.y, h = top - low; if (what === 'chest') go(top - h * 0.22, 105); if (what === 'legs') go(low + h * 0.3, 150); if (what === 'feet') go(low + h * 0.1, 115); if (what === 'all') this.home(); }
     else if (what === 'all') this.home();
   }
   home() {
