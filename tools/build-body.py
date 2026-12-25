@@ -18,14 +18,14 @@ def target(name):
     for l in open(f'{D}/targets/macrodetails/{name}.target'):
         if l[0] != '#' and l.strip(): a = l.split(); o[int(a[0])] += [float(x) for x in a[1:4]]
     return o
-base = V + sum(target(f'{e}-male-young') for e in ('african', 'asian', 'caucasian')) / 3
-def shape(m, w):
-    k = f'male-young-{m}-{w}'
-    return target(f'universal-{k}') + 0.7 * target(f'proportions/{k}-idealproportions') + 0.25 * target(f'height/{k}-maxheight')
+def shape(sex, m, w):
+    k = f'{sex}-young-{m}-{w}'
+    return target(f'universal-{k}') + 0.7 * target(f'proportions/{k}-idealproportions') + (0.25 if sex == 'male' else 0.1) * target(f'height/{k}-maxheight')
 A, M, avg = 'averagemuscle', 'maxmuscle', 'averageweight'
-normal, strong = shape(A, avg), shape(M, avg)
-BUILDS = [0.55 * shape(A, 'minweight') + 0.45 * normal, 0.7 * normal + 0.3 * strong, strong, shape(A, 'maxweight') * 0.8 + 0.2 * normal]
-BUILDS = [normal + 1.9 * (b - normal) for b in BUILDS]                          # clearly different, also at 10 cm height
+BUILDS = []                                                                         # adult man, then adult woman: slim, normal, strong, heavy
+for sex in ('male', 'female'):
+    base = sum(target(f'{e}-{sex}-young') for e in ('african', 'asian', 'caucasian')) / 3; normal, strong = shape(sex, A, avg), shape(sex, M, avg)
+    for b in (0.55 * shape(sex, A, 'minweight') + 0.45 * normal, 0.7 * normal + 0.3 * strong, strong, shape(sex, A, 'maxweight') * 0.8 + 0.2 * normal): BUILDS.append(V + base + normal + 1.9 * (b - normal))
 rig, W = json.load(open(f'{D}/rigs/default.mhskel')), json.load(open(f'{D}/rigs/default_weights.mhw'))['weights']
 bones = rig['bones']; names = list(bones); N = {n: i for i, n in enumerate(names)}
 w = np.zeros((len(V), len(names)))
@@ -111,25 +111,30 @@ def shoe(heel, toe, ankle, floor):
 out = []
 for d in BUILDS:
     for arms in POSES:
-        r = base + d; j = lambda n: r[rig['joints'][n + '____head']].mean(0)
+        r = d; j = lambda n: r[rig['joints'][n + '____head']].mean(0)
         neckY, ankle, waist = j('neck01')[1], j('foot.L')[1], j('spine05')[1] + 0.1
         if not out:
             neckY, ankle, waist = j('neck01')[1], j('foot.L')[1], j('spine05')[1] - 0.05
             # Where one piece of clothing ends and the next begins: signed distances, so edges stay straight between points.
-            wr, el = j('wrist.L'), j('lowerarm01.L'); m = r * [1, 1, 1]; m[:, 0] = np.abs(m[:, 0]); ax = (wr - el) / np.linalg.norm(wr - el)
-            FIELD = np.stack([r[:, 1] - waist, np.where(arm > 0.5, (m - wr) @ ax - 0.05, -1.2), np.where(np.abs(r[:, 0]) < 1.5, r[:, 1] - 0.42 * (j('neck01')[2] - r[:, 2]) - neckY + 0.12, -1.2)], 1)
+            m = r.copy(); m[:, 0] = np.abs(m[:, 0]); wr, el, sh = j('wrist.L'), j('lowerarm01.L'), j('upperarm01.L'); low, up = (wr - el) / np.linalg.norm(wr - el), (el - sh) / np.linalg.norm(el - sh)
+            fore, whole = group('wrist', 'finger', 'metacarpal', 'lowerarm'), group('wrist', 'finger', 'metacarpal', 'lowerarm', 'upperarm')
+            fw = step(0.15, 0.85, fore / np.maximum(whole, 1e-6)); along = fw * ((m - wr) @ low - 0.05) + (1 - fw) * ((m - el) @ up - np.linalg.norm(wr - el) - 0.05)
+            limb = group('upperleg', 'lowerleg', 'foot', 'toe')
+            FIELD = np.stack([r[:, 1] - waist, np.where(whole > 0.1, along, -9), np.where(np.abs(r[:, 0]) < 1.5, r[:, 1] - 0.42 * (j('neck01')[2] - r[:, 2]) - neckY + 0.12, -9), np.where(limb > 0.35, r[:, 1] - ankle, 9), whole], 1)
             keep = [f for f in F if max(r[i, 1] + 0.55 * (r[i, 2] - j('neck01')[2]) for i in f) < neckY + 0.42]
-            print([round(float(np.abs(k).max()), 2) for k in BUILDS], 'waist', waist, 'neck', neckY, 'ankle', ankle, 'faces', len(keep))
+            print('waist', waist, 'neck', neckY, 'ankle', ankle, 'faces', len(keep))
         x, J = pose(r, arms); j = lambda n: J[n + '____head']
         skin = np.maximum(step(-0.04, 0.04, FIELD[:, 1]), step(-0.04, 0.04, FIELD[:, 2]))
         shirt = step(-0.08, 0.04, FIELD[:, 0]) * (1 - skin); trousers = (1 - step(-0.08, 0.04, FIELD[:, 0])) * (1 - skin)
         crotch = trousers * step(1.6, 0.6, np.abs(r[:, 0])) * step(-3.0, -1.4, r[:, 1] - waist)
-        x = smooth(x, shirt * 0.9, 7); x = smooth(x, trousers * 0.9, 9); x = smooth(x, crotch, 30); x = smooth(x, (1 - skin) * step(waist + 1.5, waist + 0.7, r[:, 1]) * step(waist - 1.5, waist - 0.8, r[:, 1]) * step(1.5, 0.9, np.abs(r[:, 0])), 30)
+        x = smooth(x, shirt * 0.9, 7); x = smooth(x, shirt * group('breast') * 0.9, 14) if len(out) >= 12 else x; x = smooth(x, trousers * 0.9, 9); x = smooth(x, crotch, 30); x = smooth(x, (1 - skin) * step(waist + 1.5, waist + 0.7, r[:, 1]) * step(waist - 1.5, waist - 0.8, r[:, 1]) * step(1.5, 0.9, np.abs(r[:, 0])), 30)
         n = normals(x, keep)
         hem = step(waist + 1.6, waist, r[:, 1]); cuff = step(ankle + 2.5, ankle + 0.3, r[:, 1])
         fold = np.sin(r[:, 1] * 9 + np.sin(r[:, 0] * 5) * 1.5 + r[:, 2] * 4)
+        hipY, crotchY = x[rig['joints']['upperleg01.L____head']].mean(0)[1], x[(np.abs(r[:, 0]) < 0.12) & (r[:, 1] < waist) & (np.isin(np.arange(len(V)), used)) & (r[:, 1] > ankle + 3)][:, 1].min(); shX, shY = j('upperarm01.L')[0], j('upperarm01.L')[1]; ankY, kneeY = j('foot.L')[1], j('lowerleg01.L')[1]
         elbow = np.exp(-((x - j('lowerarm01.L')) ** 2).sum(1) / 0.5) + np.exp(-((x - j('lowerarm01.R')) ** 2).sum(1) / 0.5)
         knee = np.exp(-((x[:, 1] - j('lowerleg01.L')[1]) ** 2) / 0.5) + 0.8 * cuff
+        amount = (shirt * 0.13 + trousers * (0.13 + 0.2 * cuff)) if not out else amount
         x += n * (shirt * (0.13 + 0.16 * hem + 0.035 * fold * (elbow + 0.7 * hem)) + trousers * (0.13 + 0.2 * cuff + 0.03 * fold * knee))[:, None]
         # Feet disappear in shoes.
         extra = []
@@ -141,7 +146,7 @@ for d in BUILDS:
             k = step(ankle - 0.12, ankle - 0.35, r[me, 1])[:, None] * 0.75; x[me] = p + (core - p) * k
         floor = extra[0][0][:, 1].min(); x[:, 1] -= floor
         for e in extra: e[0][:, 1] -= floor
-        out.append((x, np.array([j('neck01')[0], j('neck01')[1] - floor, j('neck01')[2]]), extra))
+        out.append((x, np.array([j('neck01')[0], j('neck01')[1] - floor, j('neck01')[2], shX, shY - floor, hipY - floor, crotchY - floor, kneeY - floor, ankY - floor]), extra))
 
 ids = sorted({i for f in keep for i in f}); at = {i: k for k, i in enumerate(ids)}
 quads = [[at[i] for i in f] for f in keep]
@@ -155,17 +160,17 @@ while rim:
 print('open loops', [len(l) for l in loops])
 tris = [t for f in quads for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]])[:len(f) - 2]]
 P = [x[ids] * 10 for x, _, _ in out]                                                  # centimetres
-L = [[*FIELD[i], 1.27] for i in ids]                                              # last: not a shoe
+L = [[*FIELD[i], 1, amount[i]] for i in ids]                                      # then: not a shoe, thickness of the cloth
 for l in loops:
     c = len(L); L.append(list(np.mean([L[i] for i in l], 0))); P = [np.vstack([p, p[l].mean(0)]) for p in P]
     tris += [[l[(k + 1) % len(l)], l[k], c] for k in range(len(l))]
 for q in (0, 1):
-    a = len(L); L += [[-1.27, -1.27, -1.27, -1.27]] * len(out[0][2][q][0]); tris += (out[0][2][q][1] + a).tolist()
+    a = len(L); L += [[-9, -9, -9, 9, 0, -1, 0]] * len(out[0][2][q][0]); tris += (out[0][2][q][1] + a).tolist()
     P = [np.vstack([p, o[2][q][0] * 10]) for p, o in zip(P, out)]
 tris = np.array(tris, np.uint16); n = len(L)
 with open(OUT, 'wb') as f:
     f.write(struct.pack('<4I', n, len(tris) * 3, len(BUILDS), len(POSES)))
     f.write(np.array([o * 10 for _, o, _ in out], '<f4').tobytes()); f.write(tris.astype('<u2').tobytes())
     for p in P: f.write(np.round(p * 100).astype('<i2').tobytes())
-    f.write(np.round(np.clip(L, -1.27, 1.27) * 100).astype('i1').tobytes())
+    f.write(np.round(np.array(L) * 1000).astype('<i2').tobytes())
 print('points', n, 'triangles', len(tris), 'height', P[0][:, 1].max(), 'neck', out[0][1] * 10)

@@ -1,5 +1,7 @@
 import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
+import { loadBody, natural, TOPS, BOTTOMS, SHOES } from './figure.js';
+import { measureBody, readBody } from './measure.js';
 import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
 import { listHeads, loadHead, keepHead, renameHead, dropHead } from './saved.js';
@@ -163,7 +165,7 @@ async function build() {
     const total = secs(performance.now() - t0);
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
-    viewer.show(res); mine = null; kept(); fit(); autosave();
+    viewer.hair = 'own'; await viewer.show(res); mine = null; kept(); syncBody(); fit(); autosave();
     $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
@@ -224,8 +226,8 @@ async function reopen(e) {
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
     screen('result'); viewer ??= new Viewer($('three'));
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); Object.assign(viewer, s);
-    await viewer.show(h.res); mine = e; kept(); sync(); fit();
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; bodyPhotos = {}; drawBody(); $('body-say').textContent = '';
+    await viewer.show(style === 'own' ? h.res : await ask({ style: { res: h.res, name: style } }), h.res); mine = e; kept(); sync(); fit();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
 }
@@ -256,18 +258,76 @@ $('fresh').onclick = async () => { if (!await sure('Delete all photos?', 'Your p
 function sync() {
   document.querySelectorAll('[data-depth]').forEach((i) => { i.value = viewer.depth[i.dataset.depth] || 0; });
   document.querySelectorAll('[data-tone]').forEach((i) => { i.value = viewer.tone[i.dataset.tone] || 0; });
-  document.querySelectorAll('[data-cloth]').forEach((i) => { i.value = viewer.dress[i.dataset.cloth]; });
-  press('look', viewer.look); press('body', viewer.dress.on ? '1' : '0'); press('build', String(viewer.dress.build)); press('pose', String(viewer.dress.pose));
-  $('dress').hidden = !viewer.dress.on; $('stand').parentElement.hidden = viewer.dress.on;
+  press('look', viewer.look); return syncBody();
 }
 
 // ---- Full body
-async function wear(change) {
-  try { await viewer.setBody(change); $('stand').parentElement.hidden = viewer.dress.on; if (change.on !== undefined) $('dress').hidden = !change.on; fit(); } catch (e) { console.error(e); say('The body could not be loaded. Check your connection.', 6000); viewer.dress.on = false; press('body', '0'); }
+const HAIR = { own: 'My hair', short: 'Short', curly: 'Curly', long: 'Long', wavy: 'Long, wavy', bun: 'Bun', bald: 'None' };
+const press = (kind, v) => document.querySelectorAll(`[data-${kind.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`).forEach((o) => o.setAttribute('aria-pressed', o.dataset[kind] === v));
+const chips = (box, kind, list, act) => box.replaceChildren(...Object.entries(list).map(([k, v]) => { const b = document.createElement('button'); b.dataset[kind] = k; b.textContent = Array.isArray(v) ? v[0] : v; b.onclick = () => act(k); return b; }));
+async function wear(change = {}) {
+  try { await viewer.setBody(change); } catch (e) { console.error(e); say('The body could not be loaded. Check your connection.', 6000); viewer.dress.on = false; }
+  await syncBody(); fit(); touched();
 }
-const press = (kind, v) => document.querySelectorAll(`[data-${kind}]`).forEach((o) => o.setAttribute('aria-pressed', o.dataset[kind] === v));
-for (const kind of ['body', 'build', 'pose']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => { press(kind, b.dataset[kind]); wear(kind === 'body' ? { on: b.dataset.body === '1' } : { [kind]: +b.dataset[kind] }); });
-document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { viewer.dress[i.dataset.cloth] = i.value; viewer.body?.userData.own[i.dataset.cloth].value.set(i.value); });
+async function hairStyle(k) {
+  if (busy) return;
+  const own = viewer.own; if (k !== 'own' && !own.scalp) return say('This older head has no data for other hair. Build it again from photos.', 6000);
+  busy = true; press('hairIs', k); if (k !== 'own') say('Changing the hair…');
+  try { const res = k === 'own' ? own : await ask({ style: { res: own, name: k } }); viewer.hair = k; await viewer.show(res, own, true); say(''); }
+  catch (e) { console.error(e); say('The hair could not be changed.', 5000); press('hairIs', viewer.hair || 'own'); } finally { busy = false; }
+  touched();
+}
+chips($('styles'), 'hairIs', HAIR, hairStyle);
+for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear({ [kind]: k }));
+document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () => {
+  const f = b.dataset.figure, d = viewer.dress; if (f === 'head') return wear({ on: false });
+  const other = d.sex !== f, seen = other && bodyPhotos.front && d.size;
+  await wear({ on: true, sex: f, size: other ? d.size && { height: d.size.height } : d.size, ...(other && f === 'man' ? { ...(d.footwear === 'heels' ? { footwear: 'shoes' } : {}), ...(/skirt|maxi/.test(d.bottom) ? { bottom: 'trousers' } : {}) } : {}) });
+  if (seen) await remeasure(d.size?.height);
+});
+for (const kind of ['build', 'pose']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => wear({ [kind]: +b.dataset[kind], ...(kind === 'build' && viewer.dress.size ? { size: { height: viewer.dress.size.height } } : {}) }));
+document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { const k = i.dataset.cloth; viewer.dress[k] = i.value; viewer.body?.userData.own[k === 'skin' ? 'bare' : k].value.set(i.value); });
+document.querySelectorAll('[data-move]').forEach((b) => b.onclick = () => viewer.move(b.dataset.move));
+const resize = (k, v) => { const d = viewer.dress, s = { ...(d.size || {}) }; if (v) s[k] = v; else delete s[k]; wear({ size: s }); };
+$('tall').onchange = () => { const v = +$('tall').value; if (v >= 120 && v <= 215) { const s = viewer.dress.size; if (s?.levels && bodyPhotos.front) remeasure(v); else resize('height', v); } else say('Enter a height from 120 to 215 cm.', 4000); };
+document.querySelectorAll('[data-size]').forEach((i) => i.onchange = () => { const v = +i.value; if (!i.value) resize(i.dataset.size, null); else if (v >= +i.min && v <= +i.max) resize(i.dataset.size, v); else say(`Enter a size from ${i.min} to ${i.max} cm.`, 4000); });
+$('size-reset').onclick = () => { bodyPhotos = {}; drawBody(); $('body-say').textContent = ''; wear({ size: null }); };
+async function syncBody() {
+  const d = viewer.dress, on = d.on;
+  $('dress').hidden = !on; $('parts-go').hidden = !on; $('stand').parentElement.hidden = on;
+  press('figure', on ? d.sex : 'head'); press('build', String(d.build)); press('pose', String(d.pose)); press('top', d.top || 'long'); press('bottom', d.bottom || 'trousers'); press('footwear', d.footwear || 'shoes'); press('hairIs', viewer.hair || 'own');
+  for (const i of document.querySelectorAll('[data-cloth]')) { const k = i.dataset.cloth, own = viewer.body?.userData.own; i.value = k === 'skin' ? (own ? '#' + own.bare.value.getHexString() : i.value) : d[k]; }
+  if (!on) return;
+  const n = natural(await loadBody(), d), s = d.size || {}; $('tall').value = Math.round(n.height);
+  document.querySelectorAll('[data-size]').forEach((i) => { const k = i.dataset.size; i.value = Math.round(s[k] || s.seen?.[k] || n[k]); });
+}
+
+// ---- Body photos
+let bodyPhotos = {};
+const VIEWS = { front: 'Front', side: 'Side', back: 'Back' };
+function drawBody() {
+  $('body-photos').replaceChildren(...Object.entries(VIEWS).map(([k, name]) => {
+    const card = document.createElement('div'), pic = document.createElement('div'), p = bodyPhotos[k]; card.className = 'shot'; pic.className = 'pic'; if (p) pic.style.backgroundImage = `url(${p.thumb})`; else pic.textContent = name;
+    const pick = (text, camera) => { const l = document.createElement('label'), f = document.createElement('input'); l.className = 'btn'; l.textContent = text; Object.assign(f, { type: 'file', accept: 'image/*' }); if (camera) f.setAttribute('capture', 'environment'); f.dataset.shot = k + (camera ? '-camera' : ''); f.onchange = () => { addBody(k, f.files[0]); f.value = ''; }; l.append(f); return l; };
+    const b = document.createElement('b'); b.textContent = name + (p ? ' ✓' : ''); card.append(pic, b, pick('Camera', true), pick('Gallery', false)); return card;
+  }));
+}
+async function addBody(k, file) {
+  if (!file || busy) return;
+  busy = true; $('body-say').textContent = 'Looking for the body…';
+  try {
+    let photo; try { photo = await readPhoto(file); } catch { $('body-say').textContent = 'This file could not be opened as a photo.'; return; }
+    const r = await readBody(photo, k); if (r.error) { $('body-say').textContent = r.error; return; }
+    bodyPhotos[k] = r; drawBody(); busy = false; await remeasure(+$('tall').value || null);
+  } catch (e) { console.error(e); $('body-say').textContent = 'That did not work. Try another photo.'; } finally { busy = false; }
+}
+async function remeasure(height) {
+  if (!bodyPhotos.front) { $('body-say').textContent = 'Saved. Now add the front photo.'; return; }
+  const D = await loadBody(), d = viewer.dress, m = measureBody(bodyPhotos, height || natural(D, d).height, natural(D, { ...d, size: { height } }), viewer.own.look.skin);
+  await wear({ size: m.size, build: 1, ...m.clothes, ...(d.sex === 'man' && m.clothes.bottom === 'skirt' ? { bottom: 'shorts' } : {}) });
+  $('body-say').textContent = `Measured over the clothes: chest ${Math.round(m.size.seen.chest)}, waist ${Math.round(m.size.seen.waist)}, hips ${Math.round(m.size.seen.hips)} cm.${bodyPhotos.side ? '' : ' Add a side photo for a truer depth.'}`;
+}
+drawBody();
 
 // ---- Print size
 let mm = 101.6; // the chosen height, always kept in millimetres
@@ -322,7 +382,7 @@ document.querySelectorAll('[data-look]').forEach((b) => b.onclick = () => {
 });
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); if (!$('capture').hidden) add(e.dataTransfer.files[0]); });
-if (location.hash === '#debug') window.app = { SLOTS, pair, get viewer() { return viewer; } };
+if (location.hash === '#debug') window.app = { SLOTS, pair, readBody, readPhoto, measureBody, natural, loadBody, get viewer() { return viewer; } };
 screen('capture'); draw(); shelf();
 loadModels().catch(() => {}); // warm up; a failure is reported when a photo is added
 worker = startWorker();

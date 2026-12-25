@@ -402,12 +402,14 @@ export function reconstruct(tpl, input, step) {
     }
     relax(d, 2, 0.4);
   }
+  const low0 = pos.slice(0, tpl.np * 3); // the head before any hair is added
   const wave = (x, y, z) => Math.sin(x * 2.1 + Math.sin(z * 1.7) * 1.4) * Math.sin(z * 1.9 + y * 1.1) + 0.5 * Math.sin(x * 4.7 + y * 3.1) * Math.sin(z * 4.3);
   for (let i = 0; i < np; i++) {
     if (hair[i] < 0.02) continue;
     const e = d[i] * hair[i] - 0.75 * curl * smooth(1, 2.6, d[i]) * hair[i], r = e + wave(...at(P0, i)) * (0.09 + 0.17 * curl) * Math.min(2.4, e);
     for (let k = 0; k < 3; k++) pos[i * 3 + k] += way[i * 3 + k] * r;
   }
+  const scalp = low0;
   // Whatever was lifted is hair: no skin may be stretched up into it.
   for (let i = 0; i < np; i++) hair[i] = Math.max(hair[i], smooth(0.02, 0.22, hair[i]) * smooth(0.8, 2, d[i]));
   // Even out the hair surface only.
@@ -783,15 +785,15 @@ export function reconstruct(tpl, input, step) {
   const bx = Math.round(tpl.base[0] / U * TW), by = Math.round(tpl.base[1] * H);
   for (let y = by - 10; y < by + 10; y++) for (let x = bx - 4; x < bx + 7; x++) out.set([skin[0] * 0.8, skin[1] * 0.8, skin[2] * 0.8, 255], (y * TW + x) * 4);
   bleed(out, TW, H, skinArea, skin);
-  return { beard, bare, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
+  return { beard, bare, scalp, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
 }
 
-const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
-const joinU = (a, b) => { const r = new Uint32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+export const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+export const joinU = (a, b) => { const r = new Uint32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
 
 /** Loose curly hair: single strands in locks. Where a photo shows the hair, a strand takes its colour from exactly that spot
     and ends where the hair ends in the photo. */
-function growStrands({ pos, nor, near, skinTris, hair, deep, curl, views, hairAt, inside, rgb, hairCol }) {
+export function growStrands({ pos, nor, near, skinTris, hair, deep, curl, views, hairAt, inside, rgb, hairCol }) {
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
   const STEPS = 9, FINE = 2, OUT = (STEPS - 1) * FINE + 1, LOCKS = 2000, EACH = 26, tris = [], sum = [];
   let total = 0;

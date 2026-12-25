@@ -11,7 +11,8 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.
 - Sliders for depth (nose, brow, eyes, cheeks, lips, chin) and colour.
 - 3D print export (STL) at any height in inches, cm or mm with locked proportions.
-- Full body: puts the head on a clothed man in four builds and three poses, in colour, marble or bronze, ready to print.
+- Full body: puts the head on a man or a woman, with a choice of build, pose, hair style, tops, trousers, skirts, shoes and colours, in colour, marble or bronze, ready to print.
+- Body from photos: measures chest, waist, hips, shoulders and legs from a front, side and back photo of the whole person, or takes sizes in cm.
 - Two people: compares two faces (similarity per feature, difference map) or mixes them into a cartoon child, as a picture, GLB or STL.
 - Saved heads: keep, open, rename and delete them. They stay in the browser on the device.
 - Can be installed as an app and works offline after the first use.
@@ -27,6 +28,6 @@ Vercel builds it with `npm run build` and serves `dist`.
 
 ## Credits
 
-- `public/models/face_landmarker.task` and `hair_segmenter.tflite`: Google MediaPipe, Apache 2.0.
+- `public/models/face_landmarker.task`, `pose_landmarker_lite.task` and `hair_segmenter.tflite`: Google MediaPipe, Apache 2.0.
 - `public/models/head.bin` and `public/poses`: made from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), MIT licence, Copyright (c) 2020 USC Institute for Creative Technologies. The full licence is in `public/models/LICENSE-ICT-FaceKit.txt`. `tools/build-template.py` rebuilds the file.
 - `public/models/body.bin`: made from the [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh, targets and rig, CC0. `tools/build-body.py` rebuilds the file.

@@ -81,7 +81,7 @@
       <ol id="steps"></ol>
     </section>
     <section id="result" hidden>
-      <div id="view"><canvas id="three" aria-label="3D head. Drag to turn it, pinch to zoom."></canvas><p id="built"></p></div>
+      <div id="view"><canvas id="three" aria-label="3D figure. One finger turns it, two fingers zoom and move it."></canvas><div id="moves" role="group" aria-label="Move the view"><button data-move="in" aria-label="Closer">+</button><button data-move="out" aria-label="Farther">−</button><button data-move="up" aria-label="Look higher">▲</button><button data-move="down" aria-label="Look lower">▼</button></div><div id="parts-go" role="group" aria-label="Go to" hidden><button data-move="all">All</button><button data-move="head">Head</button><button data-move="chest">Chest</button><button data-move="legs">Legs</button><button data-move="feet">Feet</button></div><p id="built"></p></div>
       <div id="panel">
         <div class="looks tabs" role="tablist">
           <button role="tab" data-tab="view" aria-selected="true">View</button><button role="tab" data-tab="body" aria-selected="false">Body</button><button role="tab" data-tab="depth" aria-selected="false">Depth</button><button role="tab" data-tab="colour" aria-selected="false">Colour</button><button role="tab" data-tab="save" aria-selected="false">Save</button>
@@ -93,15 +93,32 @@
           <label class="row">Spin<input id="spin" type="checkbox"></label>
         </div>
         <div data-page="body" hidden>
-          <div class="looks" role="group" aria-label="Figure"><button data-body="0" aria-pressed="true">Head only</button><button data-body="1" aria-pressed="false">Full body (man)</button></div>
+          <div class="looks" role="group" aria-label="Figure"><button data-figure="head" aria-pressed="true">Head only</button><button data-figure="man" aria-pressed="false">Man</button><button data-figure="woman" aria-pressed="false">Woman</button></div>
+          <p class="small">Hair</p>
+          <div class="chips" id="styles" role="group" aria-label="Hair style"></div>
           <div id="dress" hidden>
+            <p class="small">Body from photos</p>
+            <p class="note left">Whole body in the picture, standing straight, arms a little away from the body. Close-fitting clothes measure best.</p>
+            <label class="row">Height (cm)<input class="num" type="number" inputmode="decimal" min="120" max="215" id="tall"></label>
+            <div id="body-photos"></div>
+            <p id="body-say" role="status"></p>
+            <details id="sizes"><summary>Sizes in cm</summary>
+              <label class="row">Chest<input class="num" type="number" inputmode="decimal" data-size="chest" min="60" max="180"></label>
+              <label class="row">Waist<input class="num" type="number" inputmode="decimal" data-size="waist" min="45" max="180"></label>
+              <label class="row">Hips<input class="num" type="number" inputmode="decimal" data-size="hips" min="60" max="180"></label>
+              <label class="row">Shoulders<input class="num" type="number" inputmode="decimal" data-size="shoulders" min="25" max="60"></label>
+              <label class="row">Inside leg<input class="num" type="number" inputmode="decimal" data-size="leg" min="50" max="110"></label>
+              <button class="reset" id="size-reset">Reset sizes</button>
+            </details>
             <p class="small">Build</p>
             <div class="looks" role="group" aria-label="Build"><button data-build="0" aria-pressed="false">Slim</button><button data-build="1" aria-pressed="true">Normal</button><button data-build="2" aria-pressed="false">Strong</button><button data-build="3" aria-pressed="false">Heavy</button></div>
             <p class="small">Pose</p>
             <div class="looks" role="group" aria-label="Pose"><button data-pose="0" aria-pressed="true">Standing</button><button data-pose="1" aria-pressed="false">Hands on hips</button><button data-pose="2" aria-pressed="false">Waving</button></div>
-            <label class="row">Shirt<input type="color" data-cloth="shirt" value="#3f5f8f"></label>
-            <label class="row">Trousers<input type="color" data-cloth="trousers" value="#2c303a"></label>
-            <label class="row">Shoes<input type="color" data-cloth="shoes" value="#2a1d17"></label>
+            <p class="small">Top</p><div class="chips" data-kind="top" role="group" aria-label="Top"></div>
+            <p class="small">Trousers or skirt</p><div class="chips" data-kind="bottom" role="group" aria-label="Trousers or skirt"></div>
+            <p class="small">Shoes</p><div class="chips" data-kind="footwear" role="group" aria-label="Shoes"></div>
+            <p class="small">Colours</p>
+            <div class="paints"><label>Top<input type="color" data-cloth="shirt" value="#3f5f8f"></label><label>Lower<input type="color" data-cloth="trousers" value="#2c303a"></label><label>Shoes<input type="color" data-cloth="shoes" value="#2a1d17"></label><label>Skin<input type="color" data-cloth="skin" value="#a07050"></label></div>
           </div>
         </div>
         <div data-page="depth" hidden></div>
