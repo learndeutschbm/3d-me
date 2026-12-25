@@ -115,6 +115,8 @@
             </details>
             <p class="small">Build</p>
             <div class="looks" role="group" aria-label="Build"><button data-build="0" aria-pressed="false">Slim</button><button data-build="1" aria-pressed="true">Normal</button><button data-build="2" aria-pressed="false">Strong</button><button data-build="3" aria-pressed="false">Heavy</button></div>
+            <p class="small">Arm muscles</p>
+            <div class="looks three" role="group" aria-label="Arm muscles"><button data-arms="0" aria-pressed="true">Natural</button><button data-arms="1" aria-pressed="false">Toned</button><button data-arms="2" aria-pressed="false">Strong</button></div>
             <p class="small">Pose</p>
             <div class="looks" role="group" aria-label="Pose"><button data-pose="0" aria-pressed="true">Standing</button><button data-pose="1" aria-pressed="false">Hands on hips</button><button data-pose="2" aria-pressed="false">Waving</button></div>
             <p class="small">Top</p><div class="chips" data-kind="top" role="group" aria-label="Top"></div>
@@ -122,6 +124,15 @@
             <p class="small">Shoes</p><div class="chips" data-kind="footwear" role="group" aria-label="Shoes"></div>
             <p class="small">Colours</p>
             <div class="paints"><label>Top<input type="color" data-cloth="shirt" value="#3f5f8f"></label><label>Lower<input type="color" data-cloth="trousers" value="#2c303a"></label><label>Shoes<input type="color" data-cloth="shoes" value="#2a1d17"></label><label id="trim-box" hidden>Border<input type="color" data-cloth="trim" value="#c9a24a"></label><label>Skin<input type="color" data-cloth="skin" value="#a07050"></label></div>
+            <div id="print">
+              <p class="small">Name on the clothes</p>
+              <div class="name-row"><input id="print-text" type="text" maxlength="28" autocomplete="off" enterkeyhint="done" placeholder="Name or number" aria-label="Name on the clothes"><input type="color" id="print-colour" value="#ffffff" aria-label="Colour of the name"></div>
+              <div id="print-name" hidden><div class="chips" data-kind="text-at" role="group" aria-label="Where the name goes"></div><div class="chips" data-kind="font" role="group" aria-label="Lettering"></div></div>
+              <p class="small">Logo on the clothes</p>
+              <div class="name-row"><label class="btn">Choose logo<input id="print-logo" type="file" accept="image/*"></label><img id="logo-pic" alt="Your logo" hidden><button id="logo-off" class="danger" hidden>Remove</button></div>
+              <div id="print-pic" hidden><div class="chips" data-kind="logo-at" role="group" aria-label="Where the logo goes"></div><label class="row">Remove plain background<input type="checkbox" id="logo-clean" checked></label></div>
+              <label class="row" id="print-big" hidden>Size<input type="range" id="print-size" min="0.6" max="1.25" step="0.05" value="1"></label>
+            </div>
           </div>
         </div>
         <div data-page="depth" hidden></div>

@@ -11,7 +11,7 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.
 - Sliders for depth (nose, brow, eyes, cheeks, lips, chin) and colour.
 - 3D print export (STL) at any height in inches, cm or mm with locked proportions.
-- Full body: puts the head on a man or a woman, with a choice of build, pose, hair style, tops, trousers, skirts, saree, dhoti (mundu), a classic robe, shoes and colours, in colour, marble or bronze, ready to print.
+- Full body: puts the head on a man or a woman, with a choice of build, pose, hair style, tops, trousers, skirts, saree, dhoti (mundu), a classic robe, shoes, colours, arm muscles, and a name or logo on the clothes, in colour, marble or bronze, ready to print.
 - Body from photos: measures chest, waist, hips, shoulders and legs from a front, side and back photo of the whole person, or takes sizes in cm.
 - Two people: compares two faces (similarity per feature, difference map) or mixes them into a cartoon child, as a picture, GLB or STL.
 - Saved heads: keep, open, rename and delete them. They stay in the browser on the device.

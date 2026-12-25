@@ -129,20 +129,33 @@ function folds(x, y, z, top, arm, s, w, kneeUp) {
   const back = z < -0.2 ? 1.25 : 1;
   return 0.46 * near(w, kneeUp - 0.15, 0.75) * back * ridge(noise(x * 0.7, w * 2 + warp, z * 0.8 + 4)) + 0.5 * near(w, 0.35, 0.75) * ridge(noise(x * 0.6 + 11, w * 2.3 + warp, z * 0.6)) + 0.4 * near(w, 7.7, 0.95) * ridge(noise(Math.abs(x) * 1.1, (w + Math.abs(x) * 0.9) * 1.8 + warp, z * 0.7)) + 0.16 * ridge(noise(x * 1.5 + warp * 0.4, w * 0.4, z * 1.5));
 }
+/** Muscles of the arm in cm for strength 1. s: way along the arm (elbow -2.6, wrist 0); nz: how much the skin faces forward; no: how much it faces out. */
+export const ARMS = ['Natural', 'Toned', 'Strong'];
+function muscle(s, nz, no) {
+  const near = (a, b, r) => Math.exp(-(((a - b) / r) ** 2)), front = Math.max(0, nz), back = Math.max(0, -nz), out = Math.max(0, no), side = (1 - Math.min(1, Math.abs(nz) * 1.6)) ** 2;
+  const fore = near(s, -2, s > -2 ? 0.85 : 0.5); // full below the elbow, thin towards the wrist
+  return 1.35 * near(s, -3.72, 0.6) * front ** 1.3 + 1.05 * near(s, -4, 0.7) * back ** 1.1 + 1.05 * near(s, -5.05, 0.6) * out - 0.2 * near(s, -4.42, 0.18) * out - 0.36 * near(s, -3.8, 0.55) * side + 0.3 * near(s, -3.9, 1.1)
+    + 0.62 * fore * (0.45 + 0.55 * Math.abs(no)) - 0.22 * near(s, -1.7, 0.6) * side - 0.1 * near(s, -2.75, 0.2) * front;
+}
 /** Four triangles for each one, rounded, with the folds of the cloth pressed in. */
 function refine(D, p, shown, nb, body, o) {
   const f = D.field, base = []; for (let k = 0; k < D.tris.length; k += 3) if (D.tris[k] < nb) base.push(D.tris[k], D.tris[k + 1], D.tris[k + 2]);
-  const no = normals(p, base, D.n), P = Array.from(p.subarray(0, nb * 3)), F = [], A = [], arm = [], bare = [], T = [], mid = new Map();
-  for (let i = 0; i < nb; i++) { for (let k = 0; k < 4; k++) F.push(k === 1 ? o.reach(i) : f[i * 11 + k]); A.push(f[i * 11 + 8], f[i * 11 + 9], f[i * 11 + 10], f[i * 11 + 7]); arm.push(f[i * 11 + 4]); bare.push(shown[i]); }
+  const no = normals(p, base, D.n), P = Array.from(p.subarray(0, nb * 3)), F = [], A = [], arm = [], bare = [], along = [], T = [], mid = new Map();
+  for (let i = 0; i < nb; i++) { for (let k = 0; k < 4; k++) F.push(k === 1 ? o.reach(i) : f[i * 11 + k]); A.push(f[i * 11 + 8], f[i * 11 + 9], f[i * 11 + 10], f[i * 11 + 7]); arm.push(f[i * 11 + 4]); bare.push(shown[i]); along.push(f[i * 11 + 1]); }
   const half = (a, b) => {
     const key = a < b ? a * 65536 + b : b * 65536 + a; let m = mid.get(key); if (m !== undefined) return m; m = P.length / 3; mid.set(key, m);
     const c = [0, 1, 2].map((k) => (p[a * 3 + k] + p[b * 3 + k]) / 2), pull = (i) => { let q = 0; for (let k = 0; k < 3; k++) q += (c[k] - p[i * 3 + k]) * no[i * 3 + k]; return q; }, qa = pull(a), qb = pull(b);
     for (let k = 0; k < 3; k++) P.push(c[k] - 0.5 * 0.7 * (qa * no[a * 3 + k] + qb * no[b * 3 + k]));
-    for (let k = 0; k < 4; k++) { F.push((F[a * 4 + k] + F[b * 4 + k]) / 2); } for (let k = 0; k < 4; k++) A.push((A[a * 4 + k] + A[b * 4 + k]) / 2); arm.push((arm[a] + arm[b]) / 2); bare.push((bare[a] + bare[b]) / 2); return m;
+    for (let k = 0; k < 4; k++) { F.push((F[a * 4 + k] + F[b * 4 + k]) / 2); } for (let k = 0; k < 4; k++) A.push((A[a * 4 + k] + A[b * 4 + k]) / 2); arm.push((arm[a] + arm[b]) / 2); bare.push((bare[a] + bare[b]) / 2); along.push((along[a] + along[b]) / 2); return m;
   };
   for (let k = 0; k < base.length; k += 3) { const [a, b, c] = [base[k], base[k + 1], base[k + 2]], x = half(a, b), y = half(b, c), z = half(c, a); T.push(a, x, z, x, b, y, z, y, c, x, y, z); }
   const n = P.length / 3, nn = normals(P, T, n);
   for (let i = 0; i < n; i++) { const c = 1 - Math.min(1, bare[i] * 1.6); if (c <= 0) continue; const w = F[i * 4 + 3], h = folds(A[i * 4], A[i * 4 + 1], A[i * 4 + 2], F[i * 4] > 0, arm[i], F[i * 4 + 1], w, o.kneeUp) * c * body; for (let k = 0; k < 3; k++) P[i * 3 + k] += nn[i * 3 + k] * h; }
+  if (o.arms) { // muscles, worked out on the resting arm so that they stay in place in every pose
+    const rest = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) rest[i * 3 + k] = A[i * 4 + k];
+    const rn = normals(rest, T, n), now = normals(P, T, n);
+    for (let i = 0; i < n; i++) { const on = smooth(0.3, 0.75, arm[i]); if (!on || along[i] > 0) continue; const h = muscle(along[i], rn[i * 3 + 2], (rn[i * 3] * (Math.sign(rest[i * 3]) || 1) + rn[i * 3 + 1]) * 0.707) * o.arms * on * body * (0.75 + 0.25 * Math.min(1, bare[i])); for (let k = 0; k < 3; k++) P[i * 3 + k] += now[i * 3 + k] * h; }
+  }
   return { P, F, A, T, K: new Array(n).fill(1), n, arm };
 }
 const lineOf = (slices) => (side, u) => { const s = slices[side], q = Math.max(0, Math.min(s.length - 1.001, u * (s.length - 1))), i = q | 0, t = q - i, r = {}; for (const k in s[i]) r[k] = s[i][k] * (1 - t) + s[i + 1][k] * t; return r; };
@@ -251,7 +264,7 @@ export function shapeBody(D, d) {
     if (b) for (let k = 0; k < 3; k++) p[i * 3 + k] += (under[i * 3 + k] - p[i * 3 + k]) * b;
   }
   // The body itself without its ready-made shoes; new parts are added behind it.
-  const first = D.field.findIndex((v, i) => i % 11 === 5 && v < 0), nb = (first - 5) / 11, fine = refine(D, p, shown, nb, body, { cut, hem, kneeUp, reach }), P = fine.P, F = fine.F, K = fine.K, T = fine.T, A = fine.A;
+  const first = D.field.findIndex((v, i) => i % 11 === 5 && v < 0), nb = (first - 5) / 11, fine = refine(D, p, shown, nb, body, { cut, hem, kneeUp, reach, arms: ([0, 1.1, 2][+d.arms] || 0) * (d.sex === 'woman' ? 0.7 : 1) }), P = fine.P, F = fine.F, K = fine.K, T = fine.T, A = fine.A;
   const add = (g) => { const o = P.length / 3; for (const v of g.P) P.push(v); g.K.forEach((v, i) => { K.push(v); for (let k = 0; k < 4; k++) F.push(g.F ? g.F[i * 4 + k] ?? 0 : 0); A.push(0, 0, 0, 0); }); for (const v of g.T) T.push(v + o); };
   const lattice = (D.n - nb) / 2, made = [], ringMid = (s, a) => { const c = [0, 0, 0]; for (let b = 0; b < 36; b++) for (let k = 0; k < 3; k++) c[k] += p[(nb + s * lattice + a * 36 + b) * 3 + k] / 36; return c; };
   for (const s of [0, 1]) {
@@ -290,7 +303,9 @@ export function shapeBody(D, d) {
   }
   if (!barefoot) for (const s of made) for (const g of s.parts) add(g);
   const neck = [m.neck[0] * body, Y(m.neck[1]) * body + lift, m.neck[2] * body], N = P.length / 3;
+  // The collar goes round the outside of the neck, also at the nape.
+  for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2], x = P[i * 3] - neck[0], z = P[i * 3 + 2] - neck[2] - 0.2, r = Math.hypot(x, z); if (h > 0.03 || h < -0.6 || fine.arm[i] > 0.1 || z > 0 || r < 0.5) continue; const t = smooth(-0.6, -0.12, h), more = Math.max(0, 6.2 - r) * t; P[i * 3] += x / r * more; P[i * 3 + 2] += z / r * more; }
   // The stump of the neck hides inside the neck of the head.
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2]; if (h > 0 && fine.arm[i] < 0.1) { const t = Math.min(1, h / 0.22), q = 1 - 0.68 * t * t * (3 - 2 * t); P[i * 3] = neck[0] + (P[i * 3] - neck[0]) * q; P[i * 3 + 2] = neck[2] + 0.9 + (P[i * 3 + 2] - neck[2] - 0.9) * q; A[i * 4 + 3] *= 0.3; if (h > 0.1) P[i * 3 + 1] -= 1.2 * t * body; } }
-  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp };
+  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, span: m.shoulderX * wide * body };
 }

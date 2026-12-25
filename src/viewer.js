@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadBody, shapeBody, HEAD } from './figure.js';
+import { prints } from './print.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const SHELLS = 16;
@@ -38,7 +39,7 @@ export class Viewer {
     this.heat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
     this.marble = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.42 });
     this.bronze = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.38, metalness: 0.35, emissive: 0x24130a });
-    this.dress = { on: false, sex: 'man', size: null, top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, build: 1, pose: 0, shirt: '#3f5f8f', trousers: '#2c303a', shoes: '#2a1d17' };
+    this.dress = { on: false, sex: 'man', size: null, top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, build: 1, pose: 0, arms: 0, print: null, shirt: '#3f5f8f', trousers: '#2c303a', shoes: '#2a1d17' };
     this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, eyes: 0, hair: 0 };
     this.home();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
@@ -63,6 +64,8 @@ export class Viewer {
     else if (this.body) { const top = -8, low = this.body.position.y, h = top - low; if (what === 'chest') go(top - h * 0.22, 105); if (what === 'legs') go(low + h * 0.3, 150); if (what === 'feet') go(low + h * 0.1, 115); if (what === 'all') this.home(); }
     else if (what === 'all') this.home();
   }
+  /** Look at the chest or the back from close by. */
+  face(back) { this.move('chest'); const t = this.controls.target, d = this.camera.position.clone().sub(t).length(); this.camera.position.set(t.x + d * 0.12, t.y + d * 0.06, t.z + d * (back ? -1 : 1)); }
   home() {
     const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox.clone());
     if (b && this.body) b.union(this.body.geometry.boundingBox.clone().translate(this.body.position));
@@ -139,7 +142,16 @@ export class Viewer {
       this.body.position.set(0, -7.2 - made.chin, this.neckAt().z - neck[2] - 0.5);
       base.position.y = 0; this.body.add(base); this.scene.add(this.body);
     }
-    this.bend(); this.setLook(this.look); if (was !== this.dress.on) this.home();
+    this.bend(); await this.setPrint(); if (was !== this.dress.on) this.home();
+  }
+  /** Names and logos on the clothes. They sit on the body as thin patches; statues and prints get raised letters. */
+  async setPrint(change) {
+    if (change) this.dress.print = { ...this.dress.print, ...change };
+    const turn = this.printing = (this.printing || 0) + 1, body = this.body, p = this.dress.print, list = body && p && (p.text?.trim() || p.logo) ? await prints(this.figure, p, /saree|robe/.test(this.dress.bottom)) : [], fresh = list.map((l) => {
+      const m = new THREE.Mesh(l.geo, new THREE.MeshStandardMaterial({ map: l.map, transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); m.name = 'Print ' + l.place; m.userData.own = m.material; m.raised = l.raised; return m; });
+    if (body !== this.body || turn !== this.printing) return;
+    for (const m of this.printed || []) { m.removeFromParent(); m.geometry.dispose(); m.solid?.removeFromParent(); m.solid?.geometry.dispose(); m.userData.own.map.dispose(); m.userData.own.dispose(); }
+    this.printed = fresh; if (body) for (const m of fresh) body.add(m); this.setLook(this.look);
   }
   /** The colour the neck really has on screen, for the rest of the body. */
   neckColour() {
@@ -314,6 +326,11 @@ export class Viewer {
     if (!this.head) return;
     this.head.material = look === 'photo' ? this.skin : this[look];
     if (this.body) { this.body.material = look === 'photo' ? this.body.userData.paint : this[look]; const b = this.body.children[0]; b.userData.own ??= b.material; b.material = look === 'photo' ? b.userData.own : this[look]; }
+    for (const m of this.body ? this.printed || [] : []) {
+      const statue = /clay|marble|bronze/.test(look); m.visible = look === 'photo';
+      if (statue && !m.solid) { m.solid = new THREE.Mesh(m.raised(0.55), this[look]); m.solid.name = 'Raised'; this.body.add(m.solid); }
+      if (m.solid) { m.solid.visible = statue; if (statue) m.solid.material = this[look]; }
+    }
     if (this.fur) this.fur.visible = look === 'photo'; for (const l of [this.locks, this.beard]) if (l) l.visible = look === 'photo';
     if (this.shirt) { this.shirt.material = look === 'photo' ? new THREE.MeshStandardMaterial({ color: this.res.shirt.colour, roughness: 0.9 }) : this[look]; }
   }
@@ -354,7 +371,7 @@ export class Viewer {
       const o = this.body.userData.own, f = this.body.geometry.attributes.field, sh = this.body.geometry.attributes.shoe, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field'); h.deleteAttribute('shoe'); h.deleteAttribute('rest');
       for (let i = 0; i < f.count; i++) (sh.getX(i) < -2.5 ? (f.getW(i) > 0.5 && f.getX(i) < 4.5 ? o.trim : o.trousers) : sh.getX(i) < 0 ? o.shoes : Math.max(f.getY(i) + o.sleeve.value, f.getZ(i), o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
       h.setAttribute('color', new THREE.BufferAttribute(c, 3)); const w = new THREE.Mesh(h, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), p = this.body.children[0], b = new THREE.Mesh(p.geometry, p.userData.own || p.material);
-      w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); all.add(w);
+      w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); for (const l of this.printed || []) { const t = new THREE.Mesh(l.geometry, l.userData.own); t.name = l.name; w.add(t); } all.add(w);
     }
     all.scale.setScalar(0.01); // centimetres to metres
     return new Blob([await new GLTFExporter().parseAsync(all, { binary: true })], { type: 'model/gltf-binary' });
@@ -363,7 +380,8 @@ export class Viewer {
   printable(stand) {
     const parts = [this.solid.clone()];
     if (this.body) for (const m of [this.body, this.body.children[0]]) { const g = m.geometry.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
-    else    if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
+    if (this.body) for (const m of this.printed || []) { m.thick ??= m.raised(0.85); const g = m.thick.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
+    else if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
     else if (stand) {
       const { uv, base, pid, index } = this.res, P = this.solid.attributes.position.array, ring = new THREE.Box3(), p = new THREE.Vector3();
       const isBase = (i) => Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4;
