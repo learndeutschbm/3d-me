@@ -163,7 +163,7 @@ async function build() {
     const total = secs(performance.now() - t0);
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
-    viewer.show(res); mine = null; kept(); fit();
+    viewer.show(res); mine = null; kept(); fit(); autosave();
     $('built').textContent = `Built in ${total} s · ${res.points.toLocaleString('en')} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
@@ -196,15 +196,17 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
 let mine = null; // the saved entry now on screen, if any
 const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure-title').textContent = title; $('sure-text').textContent = text; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes'); d.showModal(); });
 const askName = (old) => new Promise((ok) => { const d = $('naming'), i = $('name-in'); i.value = old; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes' ? i.value.trim() || old : null); d.showModal(); i.select(); });
-function kept() { $('keep').textContent = mine ? 'Save changes' : 'Save this head'; $('keep-new').hidden = $('drop').hidden = !mine; }
+function kept() { for (const id of ['re-name', 'keep-new', 'drop']) $(id).disabled = !mine; $('kept-as').textContent = mine ? `Saved as “${mine.name}”. Changes are saved too.` : 'Saving…'; }
+const settings = () => { const { res, ...s } = viewer.snapshot(); return s; };
+const LAST = 6; // heads without a name of their own that are kept
 async function shelf() {
   const all = await listHeads().catch(() => []);
-  $('shelf').hidden = !all.length;
+  $('no-heads').hidden = !!all.length;
   $('heads').replaceChildren(...all.map((e) => {
     const li = document.createElement('li'), go = document.createElement('button'), pic = document.createElement('img'), text = document.createElement('span'), name = document.createElement('b'), when = document.createElement('small'), re = document.createElement('button'), del = document.createElement('button');
     pic.src = e.thumb; pic.alt = ''; name.textContent = e.name; when.textContent = new Date(e.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); text.append(name, when);
     go.className = 'open'; go.append(pic, text); go.setAttribute('aria-label', `Open ${e.name}`); go.onclick = () => reopen(e);
-    re.textContent = 'Rename'; re.onclick = async () => { const n = await askName(e.name); if (n) { await renameHead({ ...e, name: n }); shelf(); } };
+    re.textContent = 'Rename'; re.onclick = async () => { const n = await askName(e.name); if (n) { await renameHead({ ...e, name: n, own: true }); shelf(); } };
     del.textContent = 'Delete'; del.className = 'danger'; del.onclick = () => remove(e);
     li.append(go, re, del); return li;
   }));
@@ -221,21 +223,30 @@ async function reopen(e) {
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
     screen('result'); viewer ??= new Viewer($('three'));
-    Object.assign(viewer, { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress });
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); Object.assign(viewer, s);
     await viewer.show(h.res); mine = e; kept(); sync(); fit();
     $('built').textContent = `${e.name} · ${h.res.points.toLocaleString('en')} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
 }
-async function keep(fresh) {
-  const count = (await listHeads().catch(() => [])).length, old = fresh ? null : mine, name = old ? old.name : await askName(`Head ${count + 1}`);
-  if (!name) return;
-  const e = { id: old?.id ?? crypto.randomUUID(), name, time: Date.now(), thumb: viewer.thumb() };
-  $('keep').disabled = true;
-  try { await keepHead(e, viewer.snapshot()); navigator.storage?.persist?.().catch(() => {}); mine = e; kept(); shelf(); say(`“${name}” is saved on this device.`, 4000); }
-  catch (x) { console.error(x); say(x?.name === 'QuotaExceededError' ? 'No space left on this device. Delete an old head first.' : 'It could not be saved. Try again.', 6000); }
-  $('keep').disabled = false;
+async function store(name, own) {
+  const e = { id: crypto.randomUUID(), name, own, time: Date.now(), thumb: viewer.thumb(), set: settings() };
+  try {
+    await keepHead(e, { res: viewer.snapshot().res }); navigator.storage?.persist?.().catch(() => {});
+    mine = e; kept();
+    for (const o of (await listHeads()).filter((x) => x.own === false).slice(LAST)) await dropHead(o.id);
+    shelf(); return true;
+  } catch (x) { console.error(x); $('kept-as').textContent = 'This head is not saved.'; say(x?.name === 'QuotaExceededError' ? 'No space left on this device. Delete an old head to save this one.' : 'This head could not be saved on this device.', 7000); return false; }
 }
-$('keep').onclick = () => keep(false); $('keep-new').onclick = () => keep(true);
+// Every new head is saved by itself, and so is every later change.
+async function autosave() {
+  const n = (await listHeads().catch(() => [])).map((e) => +(/^Head (\d+)$/.exec(e.name)?.[1] || 0));
+  await new Promise((r) => setTimeout(r, 300)); await store(`Head ${Math.max(0, ...n) + 1}`, false);
+}
+let later;
+const touched = () => { clearTimeout(later); const e = mine; if (e) later = setTimeout(async () => { if (mine !== e) return; mine = { ...e, set: settings(), thumb: viewer.thumb() }; await renameHead(mine).catch(() => {}); shelf(); }, 900); };
+for (const k of ['input', 'click']) $('panel').addEventListener(k, (e) => { if (e.target.closest('[data-page]:not([data-page=save])')) touched(); });
+$('re-name').onclick = async () => { const n = mine && await askName(mine.name); if (n) { mine = { ...mine, name: n, own: true }; await renameHead(mine).catch(() => {}); kept(); shelf(); } };
+$('keep-new').onclick = async () => { const n = mine && await askName(`${mine.name} copy`); if (n && await store(n, true)) say(`“${n}” is saved on this device.`, 4000); };
 $('drop').onclick = async () => { if (mine && await remove(mine)) { screen('capture'); draw(); } };
 const clear = (s) => { s.view = s.thumb = s.big = undefined; };
 $('drop-photo').onclick = () => { clear(SLOTS[now]); if (SLOTS[now].kind === 'front' || !SLOTS.some((s) => s.view)) turns = []; draw(); };

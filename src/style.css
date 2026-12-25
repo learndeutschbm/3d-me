@@ -132,3 +132,4 @@ body.live { overflow: hidden; }
 #heads b, #heads small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #heads .open span { min-width: 0; } #heads small { font-weight: 400; color: var(--soft); } #heads li > button:not(.open) { padding: 8px 10px; font-size: .88rem; flex: none; }
 #name-in { font: inherit; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 10px; width: 100%; box-sizing: border-box; }
 #shelf, #heads, #heads li { min-width: 0; } #heads { grid-template-columns: minmax(0, 1fr); } #heads small { white-space: normal; line-height: 1.3; } #heads li > button:not(.open) { padding: 8px; }
+#no-heads, #kept-as { color: var(--soft); margin: 0 0 8px; } .actions .btn:disabled { opacity: .45; }

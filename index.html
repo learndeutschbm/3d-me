@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="again" hidden>Edit photos</button></div></header>
+  <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="again" hidden>Back</button></div></header>
   <main>
     <div id="mode" class="looks" role="tablist"><button role="tab" data-mode="capture" aria-selected="true">My 3D head</button><button role="tab" data-mode="pair" aria-selected="false">Two people</button></div>
     <section id="pair" hidden>
@@ -59,7 +59,8 @@
       </div>
       <button class="btn build" id="build" hidden></button>
       <div class="tidy"><button id="drop-photo" hidden>Delete this photo</button><button id="fresh" hidden>Delete all photos</button></div>
-      <div id="shelf" hidden><h3>Saved heads</h3><ul id="heads"></ul></div>
+      
+      <div id="shelf"><h3>Saved heads</h3><p id="no-heads">Nothing here yet. Every head you build is saved here by itself.</p><ul id="heads"></ul></div>
       <details>
         <summary>How it works</summary>
         <ol>
@@ -112,8 +113,9 @@
           <button class="reset" data-reset="tone">Reset colour</button>
         </div>
         <div data-page="save" hidden>
-          <h3>Keep in this app</h3>
-          <div class="actions two"><button class="btn" id="keep">Save this head</button><button class="btn" id="keep-new" hidden>Save as new</button><button class="btn danger" id="drop" hidden>Delete</button></div>
+          <h3>In this app</h3>
+          <p id="kept-as" role="status">Saving…</p>
+          <div class="actions two"><button class="btn" id="re-name">Rename</button><button class="btn" id="keep-new">Copy</button><button class="btn danger" id="drop">Delete</button></div>
           <h3>3D print</h3>
           <div class="row"><label for="size">Height</label><span class="size"><input id="size" type="number" inputmode="decimal" min="0.5" step="0.5" value="4"><select id="unit" aria-label="Unit"><option value="25.4">inches</option><option value="10">cm</option><option value="1">mm</option></select></span></div>
           <label class="row">Flat stand<input id="stand" type="checkbox" checked></label>
