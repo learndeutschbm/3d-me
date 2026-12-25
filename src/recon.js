@@ -266,7 +266,7 @@ export function reconstruct(tpl, input, step) {
   const inside = (v, x, y) => x > 1 && y > 1 && x < v.image.width - 2 && y < v.image.height - 2;
 
   // ---- 3. Hair: where it is, and how far it stands off the skull.
-  step('hair');
+  step('hair', { pos: pos.slice(), tris: skinTris.slice() });
   let nor = normalsOf(pos, skinTris);
   // Forehead: in a side photo its edge stands against the background. Compare that edge with the model and move the bone there.
   const curve = [];
@@ -442,7 +442,7 @@ export function reconstruct(tpl, input, step) {
 
   // ---- 4. Paint. The face comes from the front photo only. Other skin gets the same tone without
   // walls, clothes or hands from the photos. Hair takes its light and dark from every photo.
-  step('paint');
+  step('paint', { pos: pos.slice(), tris: skinTris.slice(), hair: hair.slice(), hairOnly: true });
   nor = normalsOf(pos, skinTris);
   const lumAt = (v, x, y) => { const { data, width } = v.image, i = ((y | 0) * width + (x | 0)) * 4; return data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11; };
   const rgb = (v, x, y, o) => {
@@ -656,6 +656,7 @@ export function reconstruct(tpl, input, step) {
       rgb(v, g.uv[i * 2], g.uv[i * 2 + 1], o); for (let k = 0; k < 3; k++) o[k] *= tune[i * 3 + k];
       w[i] *= Math.max(skinLike(o), P0[i * 3 + 1] < 1.5 ? beardLike(o) : 0);
     }
+    for (let t = 0; t < 2; t++) { const e = w.slice(); for (let i = 0; i < tpl.np; i++) for (const j of near[i]) if (e[j] < w[i]) w[i] = Math.min(w[i], e[j] + 0.25); } // the rim of what a photo shows is the least sure
     const c = w.slice(); relax(c, 2, 0.5); for (let i = 0; i < np; i++) w[i] = Math.min(w[i], c[i] * 1.3);
     return { v, uv: g.uv, w, tune };
   }).filter(Boolean);
@@ -688,6 +689,9 @@ export function reconstruct(tpl, input, step) {
     for (const j of n) { r += col[j * 3]; g += col[j * 3 + 1]; b += col[j * 3 + 2]; }
     const W = n.length + 0.12; col[i * 3] = r / W; col[i * 3 + 1] = g / W; col[i * 3 + 2] = b / W;
   }
+
+  // The calm colour of the skin around every point, against pale or dark blotches.
+  const around2 = col.slice(); for (let t = 0; t < 14; t++) { const o = around2.slice(); for (let i = 0; i < tpl.np; i++) { const n = near[i]; for (let k = 0; k < 3; k++) { let q = 0; for (const j of n) q += o[j * 3 + k]; around2[i * 3 + k] = o[i * 3 + k] * 0.3 + q / n.length * 0.7; } } }
 
   // Where hair begins, the skin gets a soft shadow, so hair and forehead belong together.
   const root = hair.slice(); relax(root, 5, 0.3);
@@ -728,9 +732,11 @@ export function reconstruct(tpl, input, step) {
   const hash = (a, b) => grain[((b & 255) * 197 & 255) << 8 | (a & 255)];
   const noise = (x, y) => { const a = Math.floor(x), b = Math.floor(y), u = x - a, t = y - b, f = u * u * (3 - 2 * u), g = t * t * (3 - 2 * t); return (hash(a, b) * (1 - f) + hash(a + 1, b) * f) * (1 - g) + (hash(a, b + 1) * (1 - f) + hash(a + 1, b + 1) * f) * g; };
   const relief = new Uint8ClampedArray(TW * H).fill(128), skinArea = new Uint8ClampedArray(TW * H).fill(255), eyes = new Uint8ClampedArray(TW * H * 3);
+  let seenPx = 0; const share = Math.round(TW * H / 30);
   let painted = 0; // colour points taken straight from the photos
-  const PA = TW * 8 / U, PB = TW * 9 / U, tex = [0, 0, 0], g2 = [0, 0, 0];
+  const PA = TW * 8 / U, PB = TW * 9 / U, tex = [0, 0, 0], g2 = [0, 0, 0], loc = [0, 0, 0];
   raster(index, TW, H, (i) => [uv[i * 2] * TW, uv[i * 2 + 1] * H], (px, ia, ib, ic, u, w, t) => {
+    if (++seenPx % share === 0) step('paint', null, 0.2 + 0.6 * Math.min(1, seenPx / (TW * H * 0.78)));
     const a = pid[ia], b = pid[ib], c = pid[ic], xx = px % TW, patch = xx > PA && xx < PB, i = px * 4;
     const h = patch ? 0 : hair[a] * u + hair[b] * w + hair[c] * t;
     let f = patch ? 1 : face[a] * u + face[b] * w + face[c] * t;
@@ -757,8 +763,8 @@ export function reconstruct(tpl, input, step) {
       let k = q.w[a] * u + q.w[b] * w + q.w[c] * t; if (k < 0.02) continue;
       const own = f * f, m = k * k / (k * k + own * 1.6 + 1e-6) * smooth(0, 0.35, k), x = q.uv[a2] * u + q.uv[b2] * w + q.uv[c2] * t, y = q.uv[a2 + 1] * u + q.uv[b2 + 1] * w + q.uv[c2 + 1] * t, z = P0[a3 + 2] * u + P0[b3 + 2] * w + P0[c3 + 2] * t, lead = m * smooth(9.2, 7.2, z);
       if (lead < 0.01 || !inside(q.v, x, y)) continue;
-      rgb(q.v, x, y, tex); for (let n = 0; n < 3; n++) g2[n] = tex[n] * (q.tune[a3 + n] * u + q.tune[b3 + n] * w + q.tune[c3 + n] * t); const l = (g2[0] * 0.3 + g2[1] * 0.59 + g2[2] * 0.11) / skinLum, over = smooth(1.08, 1.4, l) * 0.85;
-      for (let n = 0; n < 3; n++) g2[n] += (skin[n] * 1.06 - g2[n]) * over;
+      rgb(q.v, x, y, tex); for (let n = 0; n < 3; n++) g2[n] = tex[n] * (q.tune[a3 + n] * u + q.tune[b3 + n] * w + q.tune[c3 + n] * t); for (let n = 0; n < 3; n++) loc[n] = around2[a3 + n] * u + around2[b3 + n] * w + around2[c3 + n] * t; const l = (g2[0] * 0.3 + g2[1] * 0.59 + g2[2] * 0.11) / (loc[0] * 0.3 + loc[1] * 0.59 + loc[2] * 0.11), over = smooth(1.03, 1.2, l) * 0.9;
+      for (let n = 0; n < 3; n++) g2[n] += (loc[n] * 1.03 - g2[n]) * over;
       r += (g2[0] - r) * lead; g += (g2[1] - g) * lead; bl += (g2[2] - bl) * lead; painted++;
     }
     if (f > 0.3) painted++;
@@ -785,7 +791,9 @@ export function reconstruct(tpl, input, step) {
   const bx = Math.round(tpl.base[0] / U * TW), by = Math.round(tpl.base[1] * H);
   for (let y = by - 10; y < by + 10; y++) for (let x = bx - 4; x < bx + 7; x++) out.set([skin[0] * 0.8, skin[1] * 0.8, skin[2] * 0.8, 255], (y * TW + x) * 4);
   bleed(out, TW, H, skinArea, skin);
-  return { beard, bare, scalp, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
+  // Were the eyes shut in the front photo?
+  const span = (a, b) => Math.hypot(main.lm[a][0] - main.lm[b][0], main.lm[a][1] - main.lm[b][1]), gapOf = (t, b, l, r) => span(t, b) / (span(l, r) || 1), shut = (gapOf(159, 145, 33, 133) + gapOf(386, 374, 362, 263)) / 2;
+  return { shut, beard, bare, scalp, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
 }
 
 export const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };

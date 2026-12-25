@@ -231,6 +231,6 @@ export function shapeBody(D, d) {
   if (!barefoot) for (const s of made) for (const g of s.parts) add(g);
   const neck = [m.neck[0] * body, Y(m.neck[1]) * body + lift, m.neck[2] * body], N = P.length / 3;
   // The stump of the neck hides inside the neck of the head.
-  for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2]; if (h > 0 && fine.arm[i] < 0.1) { const t = Math.min(1, h / 0.4), q = 1 - 0.5 * t * t * (3 - 2 * t); P[i * 3] = neck[0] + (P[i * 3] - neck[0]) * q; P[i * 3 + 2] = neck[2] + 0.5 + (P[i * 3 + 2] - neck[2] - 0.5) * q; } }
+  for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2]; if (h > 0 && fine.arm[i] < 0.1) { const t = Math.min(1, h / 0.22), q = 1 - 0.68 * t * t * (3 - 2 * t); P[i * 3] = neck[0] + (P[i * 3] - neck[0]) * q; P[i * 3 + 2] = neck[2] + 0.9 + (P[i * 3 + 2] - neck[2] - 0.9) * q; A[i * 4 + 3] *= 0.3; if (h > 0.1) P[i * 3 + 1] -= 1.2 * t * body; } }
   return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp };
 }

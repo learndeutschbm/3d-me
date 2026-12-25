@@ -4,6 +4,7 @@ import { loadBody, natural, TOPS, BOTTOMS, SHOES } from './figure.js';
 import { measureBody, readBody } from './measure.js';
 import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
+import { Making } from './making.js';
 import { listHeads, loadHead, keepHead, renameHead, dropHead } from './saved.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,7 +15,7 @@ const SLOTS = [
   { kind: 'back', name: 'Back', title: 'Back of the head', short: 'Photo 4 of 4: back', intro: 'Hand the phone to someone behind you.', hint: 'Ask someone to take it from straight behind you, at head height.', pose: 'back' },
 ];
 const STEPS = { photos: 'Reading the photos', fit: 'Matching the angles', shape: 'Shaping the head', hair: 'Measuring the hair', paint: 'Blending the photos' };
-let turns = [], now = 0, viewer, worker, hide, busy = false;
+let making, turns = [], now = 0, viewer, worker, hide, busy = false;
 
 const say = (text, ms) => {
   clearTimeout(hide);
@@ -135,7 +136,7 @@ let line = Promise.resolve();
 function ask(message, onStep) {
   const run = () => new Promise((ok, bad) => {
     worker ??= startWorker();
-    worker.onmessage = ({ data }) => data.step ? onStep?.(data.step) : data.error ? bad(new Error(data.error)) : ok(data.done);
+    worker.onmessage = ({ data }) => data.step ? onStep?.(data.step, data.stage, data.part) : data.error ? bad(new Error(data.error)) : ok(data.done);
     worker.onerror = (e) => bad(new Error(e.message || 'worker failed'));
     worker.postMessage(message);
   });
@@ -152,27 +153,39 @@ async function build() {
   $('steps').replaceChildren(...names.map((k) => { const li = document.createElement('li'); li.append(STEPS[k], document.createElement('time')); return li; }));
   const rows = [...$('steps').children];
   rows[0].className = 'on';
+  // How long each step took last time on this phone tells how far along we are.
+  let took; try { took = JSON.parse(localStorage.getItem('steps')); } catch { /* first time */ } if (!Array.isArray(took) || took.length !== names.length + 1) took = [120, 500, 1800, 1500, 9000, 1200];
+  const whole = took.reduce((a, b) => a + b, 0), spent = [], views = SLOTS.filter((s) => s.view).length;
+  const TALK = [`Reading ${views} photo${views > 1 ? 's' : ''}`, 'Finding from where each photo was taken', 'Bending the head to 478 face points', 'Measuring how far the hair stands off', 'Painting skin, beard and hair from the photos', 'Finishing the eyes, hair and surface'];
+  let part = 0, best = 0;
   const go = (i) => {
-    const t = performance.now();
-    rows[step].className = 'ok'; rows[step].lastChild.textContent = `${secs(t - last)} s`;
-    last = t; step = i; if (rows[i]) rows[i].className = 'on';
+    const t = performance.now(); if (i === step) return;
+    spent[step] = t - last; if (rows[step]) { rows[step].className = 'ok'; rows[step].lastChild.textContent = `${secs(t - last)} s`; }
+    last = t; step = i; part = 0; if (rows[i]) rows[i].className = 'on';
   };
-  const timer = setInterval(() => { $('clock').textContent = secs(performance.now() - t0); }, 100);
+  const tick = () => {
+    const now2 = performance.now(), time = 1 - Math.exp(-1.6 * (now2 - last) / (took[step] || 1000)), inside = Math.max(part, time * 0.96), done = took.slice(0, step).reduce((a, b) => a + b, 0) + (took[step] || 0) * inside;
+    best = Math.max(best, Math.min(99, done / whole * 100)); $('clock').textContent = secs(now2 - t0); $('percent').textContent = `${Math.floor(best)}%`; $('fill').style.width = `${best}%`; $('bar').querySelector('.track').setAttribute('aria-valuenow', Math.floor(best)); if ($('doing').textContent !== TALK[step]) $('doing').textContent = TALK[step] || '';
+  };
+  const timer = setInterval(tick, 100); tick();
+  try { making ??= new Making($('maker')); const f = SLOTS[0], q = f.view.mask; making.start(f.big, f.view.lm.slice(0, 468).map((p) => [(p[0] - q.x) / q.size, (Math.abs(p[1]) - q.y) / q.size])); } catch (e) { console.error(e); }
   try {
     const input = SLOTS.filter((s) => s.view).map((s) => ({ ...s.view, mesh: TRIANGLES }));
     const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag, image: t.image }));
-    const res = await ask([...input, ...extra], (s) => go(names.indexOf(s)));
-    const total = secs(performance.now() - t0);
-    go(names.length); screen('result');
-    viewer ??= new Viewer($('three'));
-    viewer.hair = 'own'; await viewer.show(res); mine = null; kept(); syncBody(); fit(); autosave();
+    const res = await ask([...input, ...extra], (s, stage, share) => { go(names.indexOf(s)); if (share) part = share; if (stage) try { making?.shape(stage); } catch (e) { console.error(e); } });
+    go(names.length); viewer ??= new Viewer($('three')); // the last step is the finishing
+    const eyesShut = res.shut < SHUT, ready = await looks(res, 'own', eyesShut ? $('iris').value : null), total = secs(performance.now() - t0);
+    spent[names.length] = performance.now() - last; try { localStorage.setItem('steps', JSON.stringify(spent.map((v) => Math.round(Math.max(60, v))))); } catch { /* no storage */ }
+    $('percent').textContent = '100%'; $('fill').style.width = '100%'; await new Promise((r) => setTimeout(r, 180)); making?.clear(); screen('result');
+    viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; kept(); syncBody(); fit(); autosave();
     $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
+    else if (shut) say('Your eyes were closed in the photo, so they were opened. You can switch this off under View.', 8000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
   } catch (e) {
     console.error(e); worker?.terminate(); worker = undefined;
     screen('capture'); say('The head could not be built. Try again, or use different photos.', 8000);
-  } finally { clearInterval(timer); busy = false; }
+  } finally { clearInterval(timer); making?.clear(); busy = false; }
 }
 
 // ---- Sliders
@@ -195,6 +208,7 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
 });
 
 // ---- Saved heads
+const SHUT = 0.13; // gap between the lids against the width of the eye
 const allPoints = (r) => (r.points + (r.strands?.root.length || 0) + (r.whiskers?.root.length || 0)).toLocaleString('en'); // colour from the photos, and hair
 let mine = null; // the saved entry now on screen, if any
 const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure-title').textContent = title; $('sure-text').textContent = text; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes'); d.showModal(); });
@@ -226,8 +240,8 @@ async function reopen(e) {
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
     screen('result'); viewer ??= new Viewer($('three'));
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; bodyPhotos = {}; drawBody(); $('body-say').textContent = '';
-    await viewer.show(style === 'own' ? h.res : await ask({ style: { res: h.res, name: style } }), h.res); mine = e; kept(); sync(); fit();
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; drawBody(); $('body-say').textContent = '';
+    await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; kept(); sync(); fit();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
 }
@@ -258,7 +272,7 @@ $('fresh').onclick = async () => { if (!await sure('Delete all photos?', 'Your p
 function sync() {
   document.querySelectorAll('[data-depth]').forEach((i) => { i.value = viewer.depth[i.dataset.depth] || 0; });
   document.querySelectorAll('[data-tone]').forEach((i) => { i.value = viewer.tone[i.dataset.tone] || 0; });
-  press('look', viewer.look); return syncBody();
+  press('look', viewer.look); syncEyes(); return syncBody();
 }
 
 // ---- Full body
@@ -269,14 +283,20 @@ async function wear(change = {}) {
   try { await viewer.setBody(change); } catch (e) { console.error(e); say('The body could not be loaded. Check your connection.', 6000); viewer.dress.on = false; }
   await syncBody(); fit(); touched();
 }
-async function hairStyle(k) {
-  if (busy) return;
-  const own = viewer.own; if (k !== 'own' && !own.scalp) return say('This older head has no data for other hair. Build it again from photos.', 6000);
-  busy = true; press('hairIs', k); if (k !== 'own') say('Changing the hair…');
-  try { const res = k === 'own' ? own : await ask({ style: { res: own, name: k } }); viewer.hair = k; await viewer.show(res, own, true); say(''); }
-  catch (e) { console.error(e); say('The hair could not be changed.', 5000); press('hairIs', viewer.hair || 'own'); } finally { busy = false; }
-  touched();
+// Hair and eyes are always worked out from the head as it was built.
+const looks = (own, hair, eyes) => hair === 'own' && !eyes ? own : ask({ style: { res: own, name: hair, eyes } });
+async function relook(hair, eyes, text) {
+  if (busy) return syncEyes();
+  const own = viewer.own; if (hair !== 'own' && !own.scalp) { syncEyes(); return say('This older head has no data for other hair. Build it again from photos.', 6000); }
+  busy = true; press('hairIs', hair); if (text) say(text);
+  try { const res = await looks(own, hair, eyes); viewer.hair = hair; viewer.eyes = eyes; await viewer.show(res, own, true); if (text) say(''); }
+  catch (e) { console.error(e); say('That did not work. Try again.', 5000); press('hairIs', viewer.hair || 'own'); } finally { busy = false; }
+  syncEyes(); touched();
 }
+function syncEyes() { $('open-eyes').checked = !!viewer.eyes; $('iris-row').hidden = !viewer.eyes; if (viewer.eyes) $('iris').value = viewer.eyes; }
+const hairStyle = (k) => relook(k, viewer.eyes || null, k === 'own' ? '' : 'Changing the hair…');
+$('open-eyes').onchange = (e) => relook(viewer.hair || 'own', e.target.checked ? $('iris').value : null, e.target.checked ? 'Opening the eyes…' : '');
+$('iris').onchange = () => relook(viewer.hair || 'own', $('iris').value, 'Changing the eyes…');
 chips($('styles'), 'hairIs', HAIR, hairStyle);
 for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear({ [kind]: k }));
 document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () => {

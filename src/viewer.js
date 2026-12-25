@@ -84,7 +84,7 @@ export class Viewer {
       // A round base to stand on, part of the figure.
       const base = this.plinth(g); g.computeBoundingBox(); g.boundingBox.min.y -= 5;
       const c = (x) => new THREE.Color(x), s = this.res.look.skin, mat = new THREE.MeshPhysicalMaterial({ roughness: 0.8, specularIntensity: 0.4 });
-      const own = { sole: { value: this.dress.footwear === 'sneakers' ? 0.92 : 0 }, sleeve: { value: made.sleeve }, hem: { value: made.hem }, knee: { value: made.kneeUp }, bareFeet: { value: this.dress.footwear === 'none' ? 1 : 0 }, shirt: { value: c(this.dress.shirt) }, trousers: { value: c(this.dress.trousers) }, shoes: { value: c(this.dress.shoes) }, bare: { value: this.dress.skin ? c(this.dress.skin) : new THREE.Color().setRGB(s[0] / 255, s[1] / 255 * 0.985, s[2] / 255 * 0.95, THREE.SRGBColorSpace) } };
+      const own = { sole: { value: this.dress.footwear === 'sneakers' ? 0.92 : 0 }, sleeve: { value: made.sleeve }, hem: { value: made.hem }, knee: { value: made.kneeUp }, bareFeet: { value: this.dress.footwear === 'none' ? 1 : 0 }, shirt: { value: c(this.dress.shirt) }, trousers: { value: c(this.dress.trousers) }, shoes: { value: c(this.dress.shoes) }, bare: { value: this.dress.skin ? c(this.dress.skin) : this.neckColour() || new THREE.Color().setRGB(s[0] / 255, s[1] / 255 * 0.985, s[2] / 255 * 0.95, THREE.SRGBColorSpace) } };
       mat.onBeforeCompile = (q) => {
         Object.assign(q.uniforms, own);
         q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 field; attribute float shoe; attribute vec4 rest; varying vec4 vField; varying float vShoe; varying vec4 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvField = field; vShoe = shoe; vRest = rest;');
@@ -111,7 +111,7 @@ export class Viewer {
               warm += exp(-pow((vField.y + 2.5) / 0.3, 2.0)) * smoothstep(0.1, -0.3, R.z + 0.35);
               warm += 0.8 * smoothstep(0.35, 1.0, vField.y) + 0.7 * smoothstep(-0.2, -0.8, vField.w) * step(vField.w, 8.5);
               diffuseColor.rgb = bare * (0.93 + 0.14 * mottled); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.02, 0.84, 0.8), 0.5 * clamp(warm, 0.0, 1.0));
-              diffuseColor.rgb *= 0.62 + 0.38 * smoothstep(0.0, 0.32, sk);
+              float dim = 0.62 + 0.38 * smoothstep(0.0, 0.32, sk); diffuseColor.rgb *= mix(dim, 1.0, 0.6 * step(vField.y + sleeve, vField.z));
             } else {
               bool up = vField.x > 0.0; diffuseColor.rgb = up ? shirt : trousers;
               float edge = up ? min(vField.x, min(-(vField.y + sleeve), -vField.z)) : (hem > 0.0 && hem < 7.0 ? vField.w - hem : vField.w + 0.33);
@@ -136,6 +136,12 @@ export class Viewer {
     }
     this.bend(); this.setLook(this.look); if (was !== this.dress.on) this.home();
   }
+  /** The colour the neck really has on screen, for the rest of the body. */
+  neckColour() {
+    const { rest, hair, pid, uv, texture: t } = this.res, g = this.paper.getContext('2d', { willReadFrequently: true }), c = [[], [], []];
+    for (let i = 0, n = 0; i < pid.length && n < 70; i += 3) { const v = pid[i] * 3; if (rest[v + 1] > -9.5 || rest[v + 1] < -13 || hair[pid[i]] > 0.05 || rest[v + 2] < -4) continue; const d = g.getImageData(Math.round(uv[i * 2] * t.width), Math.round(uv[i * 2 + 1] * t.height), 1, 1).data; if (d[0] + d[1] + d[2] < 40) continue; for (let k = 0; k < 3; k++) c[k].push(d[k]); n++; }
+    if (c[0].length < 8) return null; const m = c.map((a) => a.sort((p, q) => p - q)[a.length >> 1]); return new THREE.Color().setRGB(m[0] / 255, m[1] / 255, m[2] / 255, THREE.SRGBColorSpace);
+  }
   plinth(g) {
     const b = new THREE.Box3(), p = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (v.y < 6) b.expandByPoint(v); }
     const r = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 + 3.5, foot = new THREE.CylinderGeometry(r, r + 1.2, 5.12, 96); foot.translate(0, -2.44, (b.min.z + b.max.z) / 2);
@@ -145,7 +151,9 @@ export class Viewer {
   neckAt() {
     const { uv, base, pid, index } = this.res, P = this.start, ring = new THREE.Box3(), p = new THREE.Vector3();
     for (const i of index) if (Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4) ring.expandByPoint(p.fromArray(P, pid[i] * 3));
-    const c = ring.getCenter(new THREE.Vector3()), r = ring.getSize(new THREE.Vector3()).multiplyScalar(0.5); return { z: c.z, x: c.x, y: ring.max.y, rx: r.x, rz: r.z };
+    const c = ring.getCenter(new THREE.Vector3()), r = ring.getSize(new THREE.Vector3()).multiplyScalar(0.5); let up = 0, zz = 0; // how much the cut slopes from front to back
+    for (const i of index) if (Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4) { p.fromArray(P, pid[i] * 3); up += (p.y - c.y) * (p.z - c.z); zz += (p.z - c.z) ** 2; }
+    return { z: c.z, x: c.x, y: ring.max.y, rx: r.x, rz: r.z, mid: c.y, tilt: zz ? up / zz : 0 };
   }
 
   /** own: the head as built from the photos, when res has another hair style. */
@@ -257,8 +265,12 @@ export class Viewer {
     const { pid, uv, base, skinTris } = this.res, pos = this.solid.attributes.position.array;
     pos.set(this.start);
     for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; const [x, y, z] = DEPTHS[k].way || [0, 0, 1]; for (let i = 0; i < f.length; i++) if (f[i]) { const m = f[i] * v; pos[i * 3] += (DEPTHS[k].out ? Math.sign(this.start[i * 3]) : x) * m; pos[i * 3 + 1] += y * m; pos[i * 3 + 2] += z * m; } }
-    if (this.body) { // the neck narrows into the collar
-      const n = this.neckAt(); for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] < -10.5 && this.res.hair[i / 3] < 0.3) { const t = Math.min(1, (-10.5 - pos[i + 1]) / 4), k = 1 - t * t * (3 - 2 * t) * Math.max(0, 1 - 6.3 / n.rx); pos[i] = n.x + (pos[i] - n.x) * k; pos[i + 2] = n.z + (pos[i + 2] - n.z) * k; }
+    if (this.body) { // the neck goes down into the collar, wherever this body has it
+      const n = this.neckAt(), b = this.body.position, f = this.figure.neck, at = [b.x + f[0], b.y + f[1] - 4.8, b.z + f[2] + 0.2], rx = Math.min(1, 5.9 / n.rx), rz = Math.min(1, 5.9 / n.rz);
+      for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] < -3 && this.res.hair[i / 3] < 0.6) {
+        const low = n.mid + (pos[i + 2] - n.z) * n.tilt, q = Math.min(1, Math.max(0, 1 - (pos[i + 1] - low) / 4.6)), t = q * q * (3 - 2 * q);
+        pos[i] += (at[0] + (pos[i] - n.x) * rx - pos[i]) * t; pos[i + 2] += (at[2] + (pos[i + 2] - n.z) * rz - pos[i + 2]) * t; pos[i + 1] += Math.min(0, at[1] - low) * t;
+      }
     }
     for (const l of [this.locks, this.beard]) if (l) { const s = l.source, o = l.geometry.attributes.position; for (let i = 0; i < s.root.length; i++) { const j = s.root[i] * 3; for (let k = 0; k < 3; k++) o.array[i * 3 + k] = s.pos[i * 3 + k] + pos[j + k] - this.start[j + k]; } o.needsUpdate = true; }
     this.solid.setIndex(this.shade); this.solid.computeVertexNormals(); this.solid.setIndex(this.sealed); // shade without the flat base
@@ -284,7 +296,7 @@ export class Viewer {
       for (let i = 0, p = 0; p < skinArea.length; i += 4, p++) { const a = skinArea[p] / 255; for (let k = 0; k < 3; k++) { const e = lift[p * 3 + k], v = e ? Math.min(255, d[i + k] * clear[e]) | 0 : d[i + k]; o[i + k] = S[k][v] * a + H[k][v] * (1 - a); } }
     }
     this.paper.getContext('2d').putImageData(new ImageData(o, t.width, t.height), 0, 0);
-    this.map.needsUpdate = true; this.tint();
+    this.map.needsUpdate = true; this.tint(); if (this.body && !this.dress.skin) { const n = this.neckColour(); if (n) this.body.userData.own.bare.value.copy(n); }
   }
 
   clear() {
@@ -307,7 +319,7 @@ export class Viewer {
     this.head.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
   }
   /** Everything needed to show this head again later. */
-  snapshot() { return { res: this.own === this.res ? { ...this.res, pos: this.start.slice() } : this.own, hair: this.hair || 'own', depth: { ...this.depth }, tone: { ...this.tone }, dress: { ...this.dress }, look: this.look }; }
+  snapshot() { return { res: this.own === this.res ? { ...this.res, pos: this.start.slice() } : this.own, hair: this.hair || 'own', eyesOpen: this.eyes || null, depth: { ...this.depth }, tone: { ...this.tone }, dress: { ...this.dress }, look: this.look }; }
   /** A small picture of what is on screen now. */
   thumb(size = 200) {
     this.renderer.render(this.scene, this.camera);

@@ -26,6 +26,8 @@ function beep(high) { // heard when the screen is out of sight
   navigator.vibrate?.(high ? [60, 40, 60] : 30);
 }
 
+const OPEN = 'Open your eyes, please.';
+const lidGap = (lm, f) => { const d = (a, b) => Math.hypot((lm[a].x - lm[b].x) * f.width, (lm[a].y - lm[b].y) * f.height); return (d(159, 145) / d(33, 133) + d(386, 374) / d(362, 263)) / 2; };
 const tip = (text, state = '') => { if ($('tip').textContent !== text) $('tip').textContent = text; $('cam-view').dataset.state = state; };
 
 // What is still wrong with this frame? Nothing: returns ''.
@@ -36,7 +38,7 @@ function judge(kind, otherYaw, f, light) {
   if (f.tall > 0.46) return 'Move back a little.';
   if (f.top < 0.05) return mode === 'environment' ? 'Tilt the phone up a little.' : 'Lower your head a little, so all your hair shows.';
   if (Math.abs(f.x - 0.5) > (kind === 'side' ? 0.28 : 0.13) || Math.abs(f.y - 0.41) > 0.12) return 'Move your head into the outline.';
-  if (kind === 'front') return Math.abs(f.yaw) > 11 ? 'Look straight at the camera.' : '';
+  if (kind === 'front') return Math.abs(f.yaw) > 11 ? 'Look straight at the camera.' : f.lids < 0.1 ? OPEN : '';
   if (otherYaw && f.yaw * otherYaw > 0 && Math.abs(f.yaw) > 15) return 'Now the other side, please.';
   if (Math.abs(f.yaw) < 34) return otherYaw ? 'Turn to the other side.' : 'Slowly turn your head to one side.';
   if (Math.abs(f.yaw) > 62) return 'Too far. Turn back a little.';
@@ -53,7 +55,7 @@ export async function openCamera({ next, take, skip, turns }) {
   running = true; since = 0; last = undefined;
   lock = await navigator.wakeLock?.request('screen').catch(() => {});
   const video = $('video'), small = document.createElement('canvas'), g = small.getContext('2d', { willReadFrequently: true });
-  let force = false, pause = 0, shown, intro = '', shown2 = 1, top = null, looked = 0; // shown2: height of the visible part, in camera pixels
+  let force = false, pause = 0, shown, intro = '', shown2 = 1, top = null, looked = 0, asked; // shown2: height of the visible part, in camera pixels
   const grab = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)); c.width = video.videoWidth * k; c.height = video.videoHeight * k; c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height); return c; };
   // Keep the steadiest reading for every few degrees of turn.
   const collect = (f, lm, frame, kind, px) => {
@@ -123,7 +125,7 @@ export async function openCamera({ next, take, skip, turns }) {
       const lm = face.detect(small).faceLandmarks[0];
       if (lm) {
         const xs = lm.map((p) => p.x), ys = lm.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-        spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, tall: y1 - y0, top: y0 - (y1 - y0) * 0.3, yaw: yawOf(lm.map((p) => ({ x: p.x * small.width, y: p.y * small.height, z: p.z * small.width }))) };
+        spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, tall: y1 - y0, top: y0 - (y1 - y0) * 0.3, lids: lidGap(lm, small), yaw: yawOf(lm.map((p) => ({ x: p.x * small.width, y: p.y * small.height, z: p.z * small.width }))) };
       }
       if (spot && lm) collect(spot, lm, small, want.kind, px);
       if (!lm) top = null;
@@ -132,6 +134,8 @@ export async function openCamera({ next, take, skip, turns }) {
       wrong = judge(want.kind, want.otherYaw, spot, light);
       if (!wrong && top && top.top < 0.012) wrong = mode === 'environment' ? 'Tilt the phone up a little, so all the hair shows.' : 'Lower your head a little, so all your hair shows.';
     }
+    // Ask for open eyes, but do not insist: they can be opened in the 3D head later.
+    if (wrong === OPEN) { asked ??= performance.now(); if (performance.now() - asked > 5000) wrong = ''; }
     if (!running) break;
     if (!wrong && last && spot && Math.hypot(spot.x - last.x, spot.y - last.y) > 0.035) wrong = 'Hold still…';
     if (spot) last = spot;
