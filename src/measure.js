@@ -49,13 +49,16 @@ export function measureBody(photos, height, own, faceSkin) {
   const across = flat.map((f) => {
     const { px } = scale(f), l = lines(f), left = f.p[11][0] < f.p[12][0] ? [11, 13, 15] : [12, 14, 16], right = left.map((i) => i === 11 || i === 13 || i === 15 ? i + 1 : i - 1);
     const armX = (ids, y, k) => { const [a, b, c] = ids.map((i) => f.p[i]); if (y < b[1]) return mix(a[0], b[0], clamp((y - a[1]) / (b[1] - a[1] || 1), 0, 1)); if (y < c[1]) return mix(b[0], c[0], clamp((y - b[1]) / (c[1] - b[1] || 1), 0, 1)); const tip = f.p[ids[2] + 4], thumb = f.p[ids[2] + 6]; return y < tip[1] + 5 * px ? (k ? Math.min(c[0], tip[0], thumb[0]) : Math.max(c[0], tip[0], thumb[0])) : null; };
-    return LEVELS.map((t) => { const y = mix(l.s, l.h, t), x = mix(l.sx, l.hx, clamp(t, 0, 1)), lim = [left, right].map((ids, k) => { const a = armX(ids, y, k); return a === null ? 1e4 : Math.max(8 * px, (k ? a - x : x - a) - 2.8 * px); }); if (t < 0.95) return width(f, y, x, lim) / px;
+    return LEVELS.map((t) => { const y = mix(l.s, l.h, t), x = mix(l.sx, l.hx, clamp(t, 0, 1)), lim = [left, right].map((ids, k) => { const a = armX(ids, y, k); return a === null ? 1e4 : Math.max(8 * px, (k ? a - x : x - a) - 2.8 * px); }); if (t < 0.95) { const s = width(f, y, x, lim); return (s > lim[0] + lim[1] - 3 ? -1 : 1) * s / px; } // minus: the arms touch the body here
       // At the hips each side is measured from its own leg outwards, as there may be a gap in the middle.
       const [a, b] = [f.p[23][0], f.p[24][0]].sort((p, q) => p - q), one = (from, k) => { const v = []; for (let d = -4; d <= 4; d++) v.push(row(f, y + d, from, [k ? 0 : Math.max(2, lim[0] - (x - from)), k ? Math.max(2, lim[1] - (from - x)) : 0])[k]); return median(v); };
       return (b - a + one(a, 0) + one(b, 1)) / px;
     });
   });
-  const w = LEVELS.map((_, i) => across.reduce((s, a) => s + a[i], 0) / across.length); w[0] = own.levels[0].w * w[1] / own.levels[1].w;
+  const free = LEVELS.map((_, i) => across.some((a) => a[i] > 0)), w = LEVELS.map((_, i) => { const l = across.filter((a) => a[i] > 0 || !free[i]); return l.reduce((s, a) => s + Math.abs(a[i]), 0) / l.length; });
+  // Where arms hide the outline, the body is taken to go on as it does at the chest; hips are never much narrower than the waist asks for.
+  const like = w[1] / own.levels[1].w; for (const i of [2, 3, 4]) if (!free[i]) w[i] = Math.min(w[i], own.levels[i].w * like * 1.05);
+  for (const i of [5, 6]) w[i] = Math.max(w[i], own.levels[i].w * 0.94 * (like + w[3] / own.levels[3].w) / 2); w[0] = own.levels[0].w * w[1] / own.levels[1].w;
   let d = LEVELS.map((_, i) => own.levels[i].d * (w[i] / own.levels[i].w) ** 0.8);
   if (photos.side) { const f = photos.side, { px } = scale(f), l = lines(f); d = LEVELS.map((t) => { const y = mix(l.s, l.h, t); return width(f, y, mix(l.sx, l.hx, clamp(t, 0, 1))) / px; }); d[0] = own.levels[0].d * d[1] / own.levels[1].d; }
   for (const [a, k] of [[w, 'w'], [d, 'd']]) { const o = a.map((v, i) => v / own.levels[i][k]); for (let i = 1; i < a.length; i++) a[i] = (o[i - 1] * 0.2 + o[i] * 0.6 + (o[i + 1] ?? o[i]) * 0.2) * own.levels[i][k]; }

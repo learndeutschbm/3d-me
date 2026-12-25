@@ -79,19 +79,56 @@ export class Viewer {
     if (this.body) { this.scene.remove(this.body); this.body.geometry.dispose(); this.body.userData.paint.dispose(); this.body = null; }
     if (data && this.dress.on) {
       const g = new THREE.BufferGeometry(), made = shapeBody(data, this.dress), neck = made.neck; this.figure = made;
-      g.setAttribute('position', new THREE.BufferAttribute(made.pos, 3)); g.setAttribute('field', new THREE.BufferAttribute(made.field, 4)); g.setAttribute('shoe', new THREE.BufferAttribute(made.part, 1));
+      g.setAttribute('position', new THREE.BufferAttribute(made.pos, 3)); g.setAttribute('field', new THREE.BufferAttribute(made.field, 4)); g.setAttribute('shoe', new THREE.BufferAttribute(made.part, 1)); g.setAttribute('rest', new THREE.BufferAttribute(made.rest, 4));
       g.setIndex(new THREE.BufferAttribute(made.tris, 1)); g.computeVertexNormals();
       // A round base to stand on, part of the figure.
       const base = this.plinth(g); g.computeBoundingBox(); g.boundingBox.min.y -= 5;
-      const c = (x) => new THREE.Color(x), s = this.res.look.skin, mat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-      const own = { sole: { value: this.dress.footwear === 'sneakers' ? 0.92 : 0 }, sleeve: { value: made.sleeve }, hem: { value: made.hem }, shirt: { value: c(this.dress.shirt) }, trousers: { value: c(this.dress.trousers) }, shoes: { value: c(this.dress.shoes) }, bare: { value: this.dress.skin ? c(this.dress.skin) : new THREE.Color().setRGB(s[0] / 255, s[1] / 255 * 0.985, s[2] / 255 * 0.95, THREE.SRGBColorSpace) } };
+      const c = (x) => new THREE.Color(x), s = this.res.look.skin, mat = new THREE.MeshPhysicalMaterial({ roughness: 0.8, specularIntensity: 0.4 });
+      const own = { sole: { value: this.dress.footwear === 'sneakers' ? 0.92 : 0 }, sleeve: { value: made.sleeve }, hem: { value: made.hem }, knee: { value: made.kneeUp }, bareFeet: { value: this.dress.footwear === 'none' ? 1 : 0 }, shirt: { value: c(this.dress.shirt) }, trousers: { value: c(this.dress.trousers) }, shoes: { value: c(this.dress.shoes) }, bare: { value: this.dress.skin ? c(this.dress.skin) : new THREE.Color().setRGB(s[0] / 255, s[1] / 255 * 0.985, s[2] / 255 * 0.95, THREE.SRGBColorSpace) } };
       mat.onBeforeCompile = (q) => {
         Object.assign(q.uniforms, own);
-        q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 field; attribute float shoe; varying vec4 vField; varying float vShoe;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvField = field; vShoe = shoe;');
-        q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vField; varying float vShoe; uniform float sole; uniform float sleeve; uniform float hem; uniform vec3 shirt; uniform vec3 trousers; uniform vec3 shoes; uniform vec3 bare;')
-          .replace('#include <map_fragment>', `float skin = max(max(vField.y + sleeve, vField.z), hem > 0.0 ? hem - vField.w : -9.0);
-            diffuseColor.rgb = vShoe < -2.5 ? trousers * (0.8 + 0.2 * step(0.0, vField.x + 1.0)) : vShoe < -1.5 ? mix(shoes, vec3(0.9), sole) : vShoe < 0.0 ? shoes : skin > 0.0 ? bare : vField.x > 0.0 ? shirt : trousers;
-            float seam = abs(skin); if (vShoe > 0.0) diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 0.05, min(seam, skin > 0.0 ? 1.0 : abs(vField.x)));`);
+        q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 field; attribute float shoe; attribute vec4 rest; varying vec4 vField; varying float vShoe; varying vec4 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvField = field; vShoe = shoe; vRest = rest;');
+        q.fragmentShader = q.fragmentShader.replace('#include <common>', `#include <common>
+            varying vec4 vField; varying float vShoe; varying vec4 vRest; uniform float sole; uniform float sleeve; uniform float hem; uniform float knee; uniform float bareFeet; uniform vec3 shirt; uniform vec3 trousers; uniform vec3 shoes; uniform vec3 bare;
+            float hh(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+            float nn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(hh(i), hh(i + vec3(1,0,0)), f.x), mix(hh(i + vec3(0,1,0)), hh(i + vec3(1,1,0)), f.x), f.y), mix(mix(hh(i + vec3(0,0,1)), hh(i + vec3(1,0,1)), f.x), mix(hh(i + vec3(0,1,1)), hh(i + vec3(1,1,1)), f.x), f.y), f.z); }
+            float rd(float n){ float r = 1.0 - abs(2.0 * n - 1.0); return r * r; }
+            float skinAt(){ return vShoe < 0.0 ? -9.0 : max(max(vField.y + sleeve, vField.z), max(hem > 0.0 ? hem - vField.w : -9.0, bareFeet > 0.5 ? -0.33 - vField.w : -9.0)); }
+            float heightAt(float sk){
+              vec3 r = vRest.xyz; if (vShoe < 0.0) return 0.0;
+              if (sk > 0.0) return 0.004 * nn(r * 22.0) + 0.0022 * nn(r * 60.0); // pores and fine lines
+              float w = nn(r * 1.1 + 5.0) * 2.0;
+              return 0.022 * rd(nn(vec3(r.x * 2.2 + w, r.y * 2.6 + w, r.z * 2.2))) + 0.004 * rd(nn(r * vec3(6.0, 4.0, 6.0) + w)) + 0.0016 * nn(r * 90.0);
+            }`)
+          .replace('#include <map_fragment>', `float sk = skinAt(); vec3 R = vRest.xyz; float seamD = 1.0;
+            if (vShoe < -2.5) diffuseColor.rgb = trousers;
+            else if (vShoe < -1.5) diffuseColor.rgb = mix(shoes * 0.7, vec3(0.9), sole);
+            else if (vShoe < 0.0) diffuseColor.rgb = shoes;
+            else if (sk > 0.0) {
+              // Skin: uneven tone, warmer at knees, elbows and hands, darker under the edge of the cloth.
+              float mottled = nn(R * 3.0) * 0.6 + nn(R * 9.0) * 0.4, warm = 0.0;
+              warm += exp(-pow((vField.w - knee) / 0.45, 2.0)) * smoothstep(-0.1, 0.5, R.z + 0.2) * step(vField.w, 8.5);
+              warm += exp(-pow((vField.y + 2.5) / 0.3, 2.0)) * smoothstep(0.1, -0.3, R.z + 0.35);
+              warm += 0.8 * smoothstep(0.35, 1.0, vField.y) + 0.7 * smoothstep(-0.2, -0.8, vField.w) * step(vField.w, 8.5);
+              diffuseColor.rgb = bare * (0.93 + 0.14 * mottled); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.02, 0.84, 0.8), 0.5 * clamp(warm, 0.0, 1.0));
+              diffuseColor.rgb *= 0.62 + 0.38 * smoothstep(0.0, 0.32, sk);
+            } else {
+              bool up = vField.x > 0.0; diffuseColor.rgb = up ? shirt : trousers;
+              float edge = up ? min(vField.x, min(-(vField.y + sleeve), -vField.z)) : (hem > 0.0 && hem < 7.0 ? vField.w - hem : vField.w + 0.33);
+              if (up && vField.z > -0.13 && vField.z < 0.0) diffuseColor.rgb *= 0.86 + 0.08 * sin(atan(R.x, R.z + 0.2) * 150.0); // knitted collar
+              seamD = min(abs(edge - 0.16), 1.0); diffuseColor.rgb *= 1.0 - 0.28 * smoothstep(0.018, 0.006, seamD); // stitching
+              if (!up) { // side seam, pocket and fly
+                float outer = abs(R.x) - 0.1, pocket = abs((abs(R.x) - 1.02) * 0.9 + (R.y - 0.35) * 0.42); diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.02, 0.006, pocket) * step(-0.15, R.y) * step(R.y, 0.95) * smoothstep(0.2, 0.5, R.z);
+                diffuseColor.rgb *= 1.0 - 0.3 * smoothstep(0.02, 0.006, abs(R.z + 0.12)) * smoothstep(1.0, 1.25, abs(R.x)) ;
+                diffuseColor.rgb *= 0.93 + 0.14 * nn(R * 1.6) ; // slightly worn
+                if (vField.x > -0.12) diffuseColor.rgb *= 0.55 + 0.45 * smoothstep(0.0, -0.12, vField.x);
+              }
+              diffuseColor.rgb *= 0.95 + 0.1 * nn(R * vec3(60.0, 110.0, 60.0)); // weave
+            }
+            if (vShoe > 0.0) diffuseColor.rgb *= 1.0 - (sk > 0.0 ? 0.5 : 0.22) * smoothstep(0.12, 1.0, vRest.w);`)
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vShoe < 0.0 ? 0.5 : sk > 0.0 ? 0.58 : 0.92;')
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            { float H = heightAt(sk) * 10.0; vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), r1 = cross(dy, normal), r2 = cross(normal, dx); float dt = dot(dx, r1); vec3 gr = sign(dt) * (dFdx(H) * r1 + dFdy(H) * r2); normal = normalize(abs(dt) * normal - gr); }`);
       };
       this.body = new THREE.Mesh(g, mat); this.body.name = 'Body'; this.body.userData = { paint: mat, own };
       this.body.position.set(0, -7.2 - made.chin, this.neckAt().z - neck[2] - 0.5);
@@ -297,7 +334,7 @@ export class Viewer {
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head';
     const all = new THREE.Group(); all.add(m); if (this.shirt) all.add(this.shirt.clone());
     if (this.body) {
-      const o = this.body.userData.own, f = this.body.geometry.attributes.field, sh = this.body.geometry.attributes.shoe, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field'); h.deleteAttribute('shoe');
+      const o = this.body.userData.own, f = this.body.geometry.attributes.field, sh = this.body.geometry.attributes.shoe, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field'); h.deleteAttribute('shoe'); h.deleteAttribute('rest');
       for (let i = 0; i < f.count; i++) (sh.getX(i) < -2.5 ? o.trousers : sh.getX(i) < 0 ? o.shoes : Math.max(f.getY(i) + o.sleeve.value, f.getZ(i), o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
       h.setAttribute('color', new THREE.BufferAttribute(c, 3)); const w = new THREE.Mesh(h, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), p = this.body.children[0], b = new THREE.Mesh(p.geometry, p.userData.own || p.material);
       w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); all.add(w);
