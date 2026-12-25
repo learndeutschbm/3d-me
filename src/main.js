@@ -1,4 +1,4 @@
-import { analyse, loadModels } from './detect.js';
+import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
 import { Viewer, DEPTHS } from './viewer.js';
 
@@ -66,7 +66,7 @@ function thumb(photo, v, size) {
 async function accept(slot, photo, live) {
   const v = await analyse(photo, slot.kind === 'back'), problem = check(slot, v);
   if (problem) return problem;
-  if (slot.kind === 'front' && slot.view) turns.length = 0; // a new front photo may be another person
+  if (slot.kind === 'front' && slot.view) { turns.length = 0; reset('depth'); reset('tone'); } // a new front photo may be another person
   slot.view = { ...v, kind: slot.kind, live: !!live }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
   return '';
 }
@@ -140,8 +140,8 @@ async function build() {
   };
   const timer = setInterval(() => { $('clock').textContent = secs(performance.now() - t0); }, 100);
   try {
-    const input = SLOTS.filter((s) => s.view).map((s) => s.view);
-    const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag }));
+    const input = SLOTS.filter((s) => s.view).map((s) => ({ ...s.view, mesh: TRIANGLES }));
+    const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag, image: t.image }));
     worker ??= startWorker();
     const res = await new Promise((ok, bad) => {
       worker.onmessage = ({ data }) => data.step ? go(names.indexOf(data.step)) : data.error ? bad(new Error(data.error)) : ok(data.done);
@@ -151,8 +151,7 @@ async function build() {
     const total = secs(performance.now() - t0);
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
-    reset('depth'); reset('tone');
-    viewer.show(res);
+    viewer.show(res); fit();
     $('built').textContent = `Built in ${total} s · ${res.points.toLocaleString('en')} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
@@ -178,13 +177,28 @@ document.querySelectorAll('[data-reset]').forEach((b) => b.onclick = () => { res
 document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach((o) => o.setAttribute('aria-selected', o === b));
   document.querySelectorAll('[data-page]').forEach((p) => { p.hidden = p.dataset.page !== b.dataset.tab; });
+  if (b.dataset.tab === 'save') fit();
 });
+
+// ---- Print size
+let mm = 101.6; // the chosen height, always kept in millimetres
+function fit() {
+  const unit = +$('unit').value, name = $('unit').selectedOptions[0].text, h = parseFloat($('size').value) * unit, ok = h >= 20 && h <= 1000;
+  $('fit').classList.toggle('bad', !ok); $('stl').disabled = !ok;
+  if (!ok) { $('fit').textContent = `Choose a height from ${(20 / unit).toFixed(1).replace('.0', '')} to ${(1000 / unit).toFixed(1).replace('.0', '')} ${name}.`; return; }
+  mm = h;
+  if (!viewer?.res) return;
+  const s = viewer.printSize(h, $('stand').checked), n = (v) => (v / unit).toFixed(unit === 1 ? 0 : 1);
+  $('fit').textContent = `${n(s.width)} wide × ${n(s.depth)} deep × ${n(s.height)} high (${name}), about ${Math.round(s.ofLife * 100)}% of life size.`;
+}
+$('size').oninput = $('stand').onchange = fit;
+$('unit').onchange = () => { $('size').value = +(mm / $('unit').value).toFixed($('unit').value === '1' ? 0 : 1); $('size').step = $('unit').value === '1' ? 5 : 0.5; fit(); };
 
 async function save(kind) {
   const btn = $(kind); btn.disabled = true;
   try {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(await viewer[kind]()); a.download = `3d-me.${kind}`; a.click();
+    a.href = URL.createObjectURL(await (kind === 'stl' ? viewer.stl(mm, $('stand').checked) : viewer.glb())); a.download = kind === 'stl' ? `3d-me-${Math.round(mm)}mm.stl` : '3d-me.glb'; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   } catch (e) { console.error(e); say('The file could not be saved. Try again.', 6000); }
   btn.disabled = false;

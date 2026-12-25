@@ -1,6 +1,21 @@
 // Finds the face points and the hair in one photo.
 import { FaceLandmarker, ImageSegmenter, FilesetResolver } from '@mediapipe/tasks-vision';
 
+// The lines between the 468 face points; the live view also marks the middle of every line.
+export const PAIRS = (() => {
+  const seen = new Set(), out = [];
+  for (const { start: a, end: b } of FaceLandmarker.FACE_LANDMARKS_TESSELATION) { const k = Math.min(a, b) * 1000 + Math.max(a, b); if (!seen.has(k)) { seen.add(k); out.push(a, b); } }
+  return new Uint16Array(out);
+})();
+/** The triangles between the face points, for finding the same spot of skin in every picture. */
+export const TRIANGLES = (() => { const e = FaceLandmarker.FACE_LANDMARKS_TESSELATION, out = []; for (let i = 0; i + 2 < e.length; i += 3) out.push(e[i].start, e[i + 1].start, e[i + 2].start); return new Uint16Array(out); })();
+export const POINTS = 468 + PAIRS.length / 2;
+export const spread = (get) => { // all points of one face, from a function that gives the 468
+  const p = Array.from({ length: 468 }, (_, i) => get(i));
+  for (let i = 0; i < PAIRS.length; i += 2) { const a = p[PAIRS[i]], b = p[PAIRS[i + 1]]; p.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
+  return p;
+};
+
 let ready;
 export function loadModels() {
   ready ??= (async () => {

@@ -1,5 +1,5 @@
 // Live camera: shows where the face should be, reads its angle, and takes the photo by itself.
-import { loadModels, yawOf, quickHair } from './detect.js';
+import { loadModels, yawOf, quickHair, spread, POINTS } from './detect.js';
 
 const $ = (id) => document.getElementById(id);
 const HOLD = 900; // how long the position must be right, in ms
@@ -56,20 +56,26 @@ export async function openCamera({ next, take, skip, turns }) {
   let force = false, pause = 0, shown, intro = '', shown2 = 1; // shown2: height of the visible part, in camera pixels
   const grab = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)); c.width = video.videoWidth * k; c.height = video.videoHeight * k; c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height); return c; };
   // Keep the steadiest reading for every few degrees of turn.
-  const collect = (f, lm, frame, kind) => {
+  const collect = (f, lm, frame, kind, px) => {
     const still = last ? Math.hypot(f.x - last.x, f.y - last.y) + Math.abs(f.yaw - last.yaw) / 200 : 1;
     if (kind === 'front' || f.tall < 0.2 || still > 0.05 || Math.abs(f.yaw) < 8 || Math.abs(f.yaw) > 60) return;
     const slot = Math.round(f.yaw / 8), old = turns.find((t) => t.slot === slot);
     if (old && old.still <= still) return;
     const diag = Math.hypot(video.videoWidth, video.videoHeight) * frame.height / shown2;
     const lm3 = lm.map((p) => [p.x * frame.width, -p.y * frame.height, -p.z * frame.width]);
-    if (old) Object.assign(old, { lm: lm3, still, diag }); else turns.push({ slot, still, diag, lm: lm3 });
+    // Keep a small picture of just the face, to compare its colour from every angle later.
+    const w = frame.width, xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * frame.height), pad = 8;
+    const x0 = Math.max(0, Math.floor(Math.min(...xs)) - pad), y0 = Math.max(0, Math.floor(Math.min(...ys)) - pad), x1 = Math.min(w, Math.ceil(Math.max(...xs)) + pad), y1 = Math.min(frame.height, Math.ceil(Math.max(...ys)) + pad);
+    const image = { width: x1 - x0, height: y1 - y0, data: new Uint8ClampedArray((x1 - x0) * (y1 - y0) * 4) };
+    for (let y = y0; y < y1; y++) image.data.set(px.subarray((y * w + x0) * 4, (y * w + x1) * 4), (y - y0) * image.width * 4);
+    const now = { still, diag, image, lm: lm3.map(([x, y, z]) => [x - x0, y + y0, z]) };
+    if (old) Object.assign(old, now); else turns.push({ slot, ...now });
   };
   const dots = (lm, frame, box) => {
     const c = $('dots'), r = Math.min(2, devicePixelRatio); c.width = box.width * r; c.height = box.height * r;
     const d = c.getContext('2d');
-    if (lm) { d.fillStyle = '#ffffffd0'; for (const p of lm) d.fillRect(p.x * c.width - r * 0.8, p.y * c.height - r * 0.8, r * 1.6, r * 1.6); }
-    $('count').textContent = lm ? `${lm.length} points · ${1 + turns.length} angle${turns.length ? 's' : ''}` : '';
+    if (lm) { d.fillStyle = '#ffffffd0'; for (const [x, y] of spread((i) => [lm[i].x * c.width, lm[i].y * c.height])) d.fillRect(x - r * 0.6, y - r * 0.6, r * 1.2, r * 1.2); }
+    $('count').textContent = lm ? `${POINTS.toLocaleString('en')} points · ${1 + turns.length} angle${turns.length ? 's' : ''}` : '';
   };
   $('shutter').onclick = () => { force = true; };
   $('cam-close').onclick = close;
@@ -94,7 +100,7 @@ export async function openCamera({ next, take, skip, turns }) {
     // Only judge the part of the picture that the screen shows.
     const vw = video.videoWidth, vh = video.videoHeight, box = video.getBoundingClientRect(), k = Math.max(box.width / vw, box.height / vh);
     const sw = box.width / k, sh = box.height / k, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
-    shown2 = sh; small.height = 420; small.width = Math.round(420 * sw / sh);
+    shown2 = sh; small.height = 560; small.width = Math.round(560 * sw / sh);
     g.drawImage(video, sx, sy, sw, sh, 0, 0, small.width, small.height);
     const px = g.getImageData(0, 0, small.width, small.height).data;
     let light = 0, n = 0;
@@ -113,7 +119,7 @@ export async function openCamera({ next, take, skip, turns }) {
         const xs = lm.map((p) => p.x), ys = lm.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
         spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, tall: y1 - y0, top: y0 - (y1 - y0) * 0.3, yaw: yawOf(lm.map((p) => ({ x: p.x * small.width, y: p.y * small.height, z: p.z * small.width }))) };
       }
-      if (spot && lm) collect(spot, lm, small, want.kind);
+      if (spot && lm) collect(spot, lm, small, want.kind, px);
       dots(lm, small, box);
       wrong = judge(want.kind, want.otherYaw, spot, light);
     }

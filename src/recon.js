@@ -409,6 +409,51 @@ export function reconstruct(tpl, input, step) {
     const tipGlow = Math.exp(-((P0[i * 3]) ** 2 + (P0[i * 3 + 1] + 0.3) ** 2 + (P0[i * 3 + 2] - 12.6) ** 2) / 5);
     return [1, x, y, x * x, y * y, x * y, y * y * y, nx, ny, nz, nx * ny, tipGlow];
   };
+  // Colour from all angles. Shine and shadow wander when the head turns, the colour of the skin does not:
+  // so at every point of the face take the middle value of what the different angles show.
+  const place = new Map(ids.map((id, i) => [id, i])), mesh = [];
+  for (let i = 0; i < (front.mesh?.length || 0); i += 3) { const t = [0, 1, 2].map((k) => place.get(front.mesh[i + k])); if (!t.includes(undefined)) mesh.push([...t, ...[0, 1, 2].map((k) => (L[t[0]][k] + L[t[1]][k] + L[t[2]][k]) / 3)]); }
+  const seat = new Int32Array(np * 3).fill(-1), part = new Float32Array(np * 3); // which triangle of face points a point lies in, and where
+  let dense = 0;
+  for (let i = 0; i < tpl.np; i++) if (P0[i * 3 + 2] > 0 && P0[i * 3 + 1] > -9 && P0[i * 3 + 1] < 9.5 && hair[i] < 0.5) {
+    const p = at(P0, i), close = [];
+    for (const m of mesh) { const e = (p[0] - m[3]) ** 2 + (p[1] - m[4]) ** 2 + (p[2] - m[5]) ** 2; if (e < 6) close.push([e, m]); }
+    let best = 0.25;
+    for (const [, m] of close.sort((a, b) => a[0] - b[0]).slice(0, 14)) {
+      const a = L[m[0]], u = [0, 1, 2].map((k) => L[m[1]][k] - a[k]), v = [0, 1, 2].map((k) => L[m[2]][k] - a[k]), w = [0, 1, 2].map((k) => p[k] - a[k]);
+      const uu = dot(u, u), vv = dot(v, v), uv = dot(u, v), wu = dot(w, u), wv = dot(w, v), D = uu * vv - uv * uv || 1e-9, s = (vv * wu - uv * wv) / D, t = (uu * wv - uv * wu) / D, out = Math.max(-s, -t, s + t - 1, 0);
+      if (out < best) { best = out; for (let k = 0; k < 3; k++) seat[i * 3 + k] = m[k]; part[i * 3] = 1 - s - t; part[i * 3 + 1] = s; part[i * 3 + 2] = t; }
+    }
+    if (seat[i * 3] >= 0) dense++;
+  }
+  const looks = [main, ...sides, ...turns.filter((c) => c.miss < 0.6 && c.image)].map((v) => {
+    const c = new Float32Array(np * 3).fill(-1), r = Math.max(0.7, v.cam.s * 0.07), o = [0, 0, 0];
+    for (let i = 0; i < tpl.np; i++) {
+      if (seat[i * 3] < 0 || dot(at(N0, i), v.cam.r3) < 0.38) continue;
+      let x = 0, y = 0; for (let k = 0; k < 3; k++) { const q = v.q[seat[i * 3 + k]]; x += q[0] * part[i * 3 + k]; y -= q[1] * part[i * 3 + k]; }
+      if (!inside(v, x - r, y - r) || !inside(v, x + r, y + r) || (v.mask && hairAt(v, x, y) > 0.4)) continue;
+      o.fill(0); for (const [a, b] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) { rgb(v, x + a, y + b, tmp); for (let k = 0; k < 3; k++) o[k] += tmp[k] / 5; }
+      c.set(o, i * 3);
+    }
+    return c;
+  });
+  for (const c of looks.slice(1)) { // bring every angle to the exposure of the front photo
+    const both = []; for (let i = 0; i < tpl.np; i += 2) if (c[i * 3] >= 0 && looks[0][i * 3] >= 0) both.push(i);
+    if (both.length < 150) { c.fill(-1); continue; }
+    const f = [0, 1, 2].map((k) => clamp(median(both.map((i) => (looks[0][i * 3 + k] + 4) / (c[i * 3 + k] + 4))), 0.4, 2.5));
+    for (let i = 0; i < np; i++) if (c[i * 3] >= 0) for (let k = 0; k < 3; k++) c[i * 3 + k] *= f[k];
+  }
+  const agreed = new Float32Array(np * 3), votes = new Uint8Array(np), shift = new Float32Array(np * 3);
+  for (let i = 0; i < tpl.np; i++) {
+    const all = looks.filter((c) => c[i * 3] >= 0).map((c) => at(c, i)), n = votes[i] = all.length; if (!n) continue;
+    // Glare only ever adds light, so lean a little to the darker side of the middle.
+    const by = all.sort((p, q) => p[0] + p[1] + p[2] - q[0] - q[1] - q[2]).slice(Math.floor((n - 1) * 0.25), Math.floor((n - 1) * 0.6) + 1);
+    for (let k = 0; k < 3; k++) { agreed[i * 3 + k] = by.reduce((t, p) => t + p[k], 0) / by.length; if (n > 3 && looks[0][i * 3] >= 0) shift[i * 3 + k] = Math.log(clamp((agreed[i * 3 + k] + 5) / (looks[0][i * 3 + k] + 5), 0.4, 2)); }
+  }
+  // Only used to take glare away. Measured on a scanned head, letting it change shadows as well made nothing better.
+  for (let i = 0; i < tpl.np; i++) { const l = (shift[i * 3] + shift[i * 3 + 1] + shift[i * 3 + 2]) / 3, g = smooth(-0.04, -0.14, l); for (let k = 0; k < 3; k++) shift[i * 3 + k] *= g; }
+  for (let t = 0; t < 2; t++) { const o = shift.slice(); for (let i = 0; i < tpl.np; i++) if (votes[i] > 3) for (let k = 0; k < 3; k++) { let s = 0; for (const j of near[i]) s += o[j * 3 + k]; shift[i * 3 + k] = o[i * 3 + k] * 0.4 + s / near[i].length * 0.6; } }
+  const pre = shift.map((v) => Math.exp(v));
   const spots = [];
   for (let i = 0; i < tpl.np; i++) {
     const x = gf.uv[i * 2], y = gf.uv[i * 2 + 1];
@@ -416,7 +461,7 @@ export function reconstruct(tpl, input, step) {
     const [px, py] = [Math.abs(P0[i * 3]), P0[i * 3 + 1]];
     if (py < -1.9 && py > -5.3 && px < 3.6) continue;                    // mouth
     if (py > 2.2 && py < 6.4 && px > 0.9 && px < 6) continue;            // eyes and brows
-    const p = [...rgb(main, x, y, tmp)], a = p[0] + p[1] + p[2] + 18, b = skin[0] + skin[1] + skin[2] + 18;
+    const p = rgb(main, x, y, tmp).map((v, k) => v * pre[i * 3 + k]), a = p[0] + p[1] + p[2] + 18, b = skin[0] + skin[1] + skin[2] + 18;
     if (Math.hypot((p[0] + 6) / a - (skin[0] + 6) / b, (p[2] + 6) / a - (skin[2] + 6) / b) < 0.09) spots.push([i, p]);
   }
   if (spots.length > 200) {
@@ -438,17 +483,41 @@ export function reconstruct(tpl, input, step) {
       }
       return c;
     });
-    for (let i = 0; i < tpl.np; i++) if (P0[i * 3 + 2] > 0) {
+    // Only trust the curve where it was measured; the rest follows its neighbours.
+    const firm = new Uint8Array(np); for (const [i] of spots) firm[i] = 1;
+    for (let i = 0; i < tpl.np; i++) if (firm[i] || (P0[i * 3 + 2] > 7 && P0[i * 3 + 1] > -7 && P0[i * 3 + 1] < 6.4)) {
+      firm[i] = 1;
       const b = slow(i), g = fits.map((c) => b.reduce((t, q, j) => t + q * c[j], 0)), l = (g[0] + g[1] + g[2]) / 3;
       for (let k = 0; k < 3; k++) gain[i * 3 + k] = clamp(Math.exp(-0.88 * (l + 0.7 * (g[k] - l))), 0.5, 2.6); // coloured light only partly, to stay natural
     }
+    for (let t = 0; t < 60; t++) for (let i = 0; i < tpl.np; i++) if (!firm[i] && P0[i * 3 + 2] > -1) { const n = near[i]; for (let k = 0; k < 3; k++) { let s = 0; for (const j of n) s += gain[j * 3 + k]; gain[i * 3 + k] = s / n.length; } }
   }
+  for (let i = 0; i < gain.length; i++) gain[i] = clamp(gain[i] * pre[i], 0.4, 2.8);
+  // Shadows in the eye sockets: how much lighter each point would need to be to match the rest of the face.
+  const socket = new Float32Array(np * 3), around = new Float32Array(np), skinLum = skin[0] * 0.3 + skin[1] * 0.59 + skin[2] * 0.11;
+  const ball = new Uint8Array(np); // the eyeballs: dark by nature, so they take the lift of the skin around them
+  for (let i = 0; i < tpl.nr; i++) if (tpl.uv[i * 2] > 8 / 9 + 1e-4) ball[tpl.pid[i]] = 1;
+  for (let i = 0; i < tpl.np; i++) {
+    const ax = Math.abs(P0[i * 3]), y = P0[i * 3 + 1], x2 = gf.uv[i * 2], y2 = gf.uv[i * 2 + 1];
+    around[i] = P0[i * 3 + 2] > 4 && inside(main, x2, y2) ? Math.exp(-(((ax - 2.9) / 2.5) ** 4) - ((y - 2.7) / 2.1) ** 4) * smooth(5.1, 4.3, y) : 0;
+    if (around[i] < 0.01 || ball[i]) continue;
+    rgb(main, x2, y2, tmp);
+    for (let k = 0; k < 3; k++) socket[i * 3 + k] = Math.log(clamp((skin[k] * 0.97 + 6) / (tmp[k] * gain[i * 3 + k] + 6), 1, 2.4));
+  }
+  for (let t = 0; t < 14; t++) { const o = socket.slice(); for (let i = 0; i < tpl.np; i++) if (around[i] > 0.01 && !ball[i]) for (let k = 0; k < 3; k++) { let s = 0, W = 0; for (const j of near[i]) if (around[j] > 0.01 && !ball[j]) { s += o[j * 3 + k]; W++; } if (W) socket[i * 3 + k] = o[i * 3 + k] * 0.4 + s / W * 0.6; } }
+  for (const s of [1, -1]) {
+    const rim = [0, 0, 0]; let n = 0;
+    for (let i = 0; i < tpl.np; i++) if (!ball[i] && P0[i * 3] * s > 0 && near[i].some((j) => ball[j]) && P0[i * 3 + 1] > 0) { n++; for (let k = 0; k < 3; k++) rim[k] += socket[i * 3 + k]; }
+    const even = (rim[0] + rim[1] + rim[2]) / 3 / (n || 1) * 0.75; // no colour cast on the white of the eye
+    for (let i = 0; i < tpl.np; i++) if (ball[i] && P0[i * 3] * s > 0 && P0[i * 3 + 1] > 0) { around[i] = 1; for (let k = 0; k < 3; k++) socket[i * 3 + k] = even; }
+  }
+  for (let i = 0; i < tpl.np; i++) for (let k = 0; k < 3; k++) socket[i * 3 + k] *= around[i];
   const lit = (i, o) => { for (let k = 0; k < 3; k++) o[k] = Math.min(255, o[k] * gain[i * 3 + k]); return o; };
   for (let i = 0; i < tpl.np; i++) {
     const x = gf.uv[i * 2], y = gf.uv[i * 2 + 1], z = P0[i * 3 + 2], py = P0[i * 3 + 1];
     if (z < 0 || py < -9 || !gf.seen[i] || !inside(main, x, y) || gf.face[i] < 0.1) continue;
     const e = depthIn(x, y), high = py > 6; // the forehead reaches past the outline, up to the hair
-    const edge = high ? 1 : smooth(0.2, 1.7, e), inner = smooth(0.8, 1.8, e) * (py > 6.5 ? 0 : 1);
+    const edge = high ? smooth(-0.5, 0.5, e) : smooth(0.2, 1.7, e), inner = smooth(0.8, 1.8, e) * (py > 6.5 ? 0 : 1);
     face[i] = edge * smooth(0.22, 0.6, gf.face[i]) * Math.max(inner, skinLike(lit(i, rgb(main, x, y, tmp))));
   }
   const calm = face.slice(); relax(calm, 2, 0.5); for (let i = 0; i < np; i++) face[i] = Math.min(face[i], calm[i] * 1.3);
@@ -476,6 +545,10 @@ export function reconstruct(tpl, input, step) {
     const W = n.length + 0.12; col[i * 3] = r / W; col[i * 3 + 1] = g / W; col[i * 3 + 2] = b / W;
   }
 
+  // Where hair begins, the skin gets a soft shadow, so hair and forehead belong together.
+  const root = hair.slice(); relax(root, 5, 0.3);
+  const rootShade = Float32Array.from(root, (h, i) => i < tpl.np && P0[i * 3 + 1] > -1 ? 1 - 0.42 * smooth(0.02, 0.6, h) : 1);
+
   // A soft shadow under the jaw and behind the ears.
   for (let i = 0; i < tpl.np; i++) if (!known[i]) {
     const y = P0[i * 3 + 1], z = P0[i * 3 + 2], s = 1 - 0.24 * smooth(0.15, 0.95, -nor[i * 3 + 1]) * smooth(-4, -6.5, y) * smooth(-2, 3, z) - 0.12 * smooth(-7, -8.6, y) * smooth(-13, -9, y) * smooth(0, 5, z);
@@ -494,7 +567,7 @@ export function reconstruct(tpl, input, step) {
   const grain = Float32Array.from({ length: 65536 }, (_, i) => { const s = Math.sin(i * 12.9898) * 43758.5453; return s - Math.floor(s); });
   const hash = (a, b) => grain[((b & 255) * 197 & 255) << 8 | (a & 255)];
   const noise = (x, y) => { const a = Math.floor(x), b = Math.floor(y), u = x - a, t = y - b, f = u * u * (3 - 2 * u), g = t * t * (3 - 2 * t); return (hash(a, b) * (1 - f) + hash(a + 1, b) * f) * (1 - g) + (hash(a, b + 1) * (1 - f) + hash(a + 1, b + 1) * f) * g; };
-  const relief = new Uint8ClampedArray(TW * H).fill(128), skinArea = new Uint8ClampedArray(TW * H);
+  const relief = new Uint8ClampedArray(TW * H).fill(128), skinArea = new Uint8ClampedArray(TW * H).fill(255), eyes = new Uint8ClampedArray(TW * H * 3);
   const PA = TW * 8 / U, PB = TW * 9 / U, tex = [0, 0, 0];
   raster(index, TW, H, (i) => [uv[i * 2] * TW, uv[i * 2 + 1] * H], (px, ia, ib, ic, u, w, t) => {
     const a = pid[ia], b = pid[ib], c = pid[ic], xx = px % TW, patch = xx > PA && xx < PB, i = px * 4;
@@ -508,8 +581,18 @@ export function reconstruct(tpl, input, step) {
     }
     if (f > 0.01) {
       const x = gf.uv[a2] * u + gf.uv[b2] * w + gf.uv[c2] * t, y = gf.uv[a2 + 1] * u + gf.uv[b2 + 1] * w + gf.uv[c2 + 1] * t;
-      if (inside(main, x, y)) { rgb(main, x, y, tex); for (let k = 0; k < 3; k++) tex[k] *= gain[a3 + k] * u + gain[b3 + k] * w + gain[c3 + k] * t; f = smooth(0, 1, f); if (!patch) relief[px] = 128 + clamp((lumAt(main, x, y) * 0.25 + lumAt(main, x + 1, y) * 0.25 + lumAt(main, x, y + 1) * 0.25 + lumAt(main, x + 1, y + 1) * 0.25 - calmAt(x, y)) / (calmAt(x, y) + 25), -0.5, 0.5) * 254 * f * (1 - h); r += (tex[0] - r) * f; g += (tex[1] - g) * f; bl += (tex[2] - bl) * f; } else f = 0;
+      if (inside(main, x, y)) { rgb(main, x, y, tex); for (let k = 0; k < 3; k++) tex[k] *= gain[a3 + k] * u + gain[b3 + k] * w + gain[c3 + k] * t; f = smooth(0, 1, f);
+        if (!patch) { // take the white glare off nose and forehead
+          const l = (tex[0] * 0.3 + tex[1] * 0.59 + tex[2] * 0.11) / skinLum, over = smooth(1.05, 1.32, l);
+          if (over) for (let k = 0; k < 3; k++) tex[k] += (skin[k] * (1.05 + 0.08 * Math.min(1, l - 1)) - tex[k]) * over * 0.88;
+        }
+        for (let k = 0; k < 3; k++) eyes[px * 3 + k] = (socket[a3 + k] * u + socket[b3 + k] * w + socket[c3 + k] * t) * 280 * f * (1 - h);
+        if (!patch) { // glare is not a bump: bright detail counts little, dark detail (pores, wrinkles, stubble) fully
+          const m = calmAt(x, y), e = (lumAt(main, x, y) * 0.25 + lumAt(main, x + 1, y) * 0.25 + lumAt(main, x, y + 1) * 0.25 + lumAt(main, x + 1, y + 1) * 0.25 - m) / (m + 25), g0 = (gain[a3] + gain[a3 + 1]) / 2, flat = smooth(1.35, 1.05, m * g0 / skinLum);
+          relief[px] = 128 + clamp(e > 0 ? e * 0.35 : e, -0.5, 0.5) * 254 * f * (1 - h) * flat;
+        } r += (tex[0] - r) * f; g += (tex[1] - g) * f; bl += (tex[2] - bl) * f; } else f = 0;
     }
+    if (!patch) { const d = rootShade[a] * u + rootShade[b] * w + rootShade[c] * t; r *= d; g *= d; bl *= d; }
     if (h > 0.01) {
       let W = 0.02, l = 0.02;
       for (const s of shots) {
@@ -530,8 +613,8 @@ export function reconstruct(tpl, input, step) {
   });
   const bx = Math.round(tpl.base[0] / U * TW), by = Math.round(tpl.base[1] * H);
   for (let y = by - 10; y < by + 10; y++) for (let x = bx - 4; x < bx + 7; x++) out.set([skin[0] * 0.8, skin[1] * 0.8, skin[2] * 0.8, 255], (y * TW + x) * 4);
-  bleed(out, TW, H);
-  return { shape: { ids, X }, rest: P0, relief, skinArea, points: ids.length * (1 + good.length), angles: 1 + good.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, length: clamp(usual * 0.3, 0.12, 0.4), used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
+  bleed(out, TW, H, skinArea, skin);
+  return { eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: dense * looks.length, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, length: clamp(usual * 0.3, 0.12, 0.4), used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
 }
 
 const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
@@ -680,16 +763,15 @@ function raster(index, W, H, place, put) {
   }
 }
 
-function bleed(d, W, H) { // grow the picture past its edges so seams stay invisible
-  for (let t = 0; t < 6; t++) {
-    const add = [];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = (y * W + x) * 4;
-      if (d[i + 3]) continue;
-      const j = x && d[i - 1] ? i - 4 : x < W - 1 && d[i + 7] ? i + 4 : y && d[i - W * 4 + 3] ? i - W * 4 : y < H - 1 && d[i + W * 4 + 3] ? i + W * 4 : -1;
-      if (j >= 0) add.push(i, j);
-    }
-    for (let k = 0; k < add.length; k += 2) for (let c = 0; c < 4; c++) d[add[k] + c] = d[add[k + 1] + c];
+function bleed(d, W, H, area, rest) { // grow the picture past its edges so seams stay invisible
+  let ring = [];
+  const next = (i) => { const x = i % W; return [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]; };
+  const n = W * H;
+  for (let i = 0; i < n; i++) if (d[i * 4 + 3] && next(i).some((j) => j >= 0 && j < n && !d[j * 4 + 3])) ring.push(i);
+  for (let t = 0; t < 12; t++) {
+    const grown = [];
+    for (const i of ring) for (const j of next(i)) if (j >= 0 && j < n && !d[j * 4 + 3]) { for (let c = 0; c < 4; c++) d[j * 4 + c] = d[i * 4 + c]; area[j] = area[i]; grown.push(j); }
+    ring = grown;
   }
-  for (let i = 3; i < d.length; i += 4) d[i] = 255;
+  for (let i = 0; i < n; i++) if (!d[i * 4 + 3]) { for (let c = 0; c < 3; c++) d[i * 4 + c] = rest[c]; d[i * 4 + 3] = 255; }
 }

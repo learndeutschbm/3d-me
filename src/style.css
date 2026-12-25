@@ -93,3 +93,7 @@ body.live { overflow: hidden; }
 @media (min-width: 800px) { #panel [data-page] { max-height: none; } }
 #dots { position: absolute; inset: 0; width: 100%; height: 100%; } #dots.mirror { transform: scaleX(-1); }
 #count { position: absolute; left: 18px; top: 72px; margin: 0; font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; }
+
+#panel h3 { margin: 0; font-size: 1.05rem; }
+.size { display: flex; gap: 8px; } .size input, .size select { font: inherit; font-weight: 650; min-height: 44px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); padding: 4px 10px; } .size input { width: 96px; }
+#fit { margin: 2px 0 10px; color: var(--soft); font-size: .95rem; min-height: 1.5em; } #fit.bad { color: #9c2f1a; font-weight: 650; }

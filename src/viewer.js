@@ -9,6 +9,8 @@ const pair = (cx, ...r) => (x, y, z) => bump(cx, ...r)(Math.abs(x), y, z);
 export const DEPTHS = {
   face: { name: 'Whole face', at: (x, y, z) => Math.max(0, z - 4) / 8 * (y > -9 ? 1 : 0), reach: 2.2 },
   nose: { name: 'Nose', at: bump(0, 0.6, 12.6, 1.9, 2.8, 2.6), reach: 1.4 },
+  forehead: { name: 'Forehead', at: bump(0, 7.7, 10, 5.4, 2.1, 3.2), reach: 1.3 },
+  hairline: { name: 'Hairline', at: bump(0, 10.2, 8.8, 7, 2, 3.4), reach: 1.1, way: [0, -0.92, 0.3] },
   brow: { name: 'Brow', at: bump(0, 5.6, 10.6, 5.5, 1.5, 3), reach: 0.8 },
   eyes: { name: 'Eyes', at: pair(3.1, 3.4, 9.2, 1.7, 1.3, 2), reach: 0.7 },
   cheeks: { name: 'Cheeks', at: pair(4.6, -0.8, 8.2, 2.4, 2.6, 3), reach: 1.2 },
@@ -30,7 +32,7 @@ export class Viewer {
     this.scene.add(this.camera, new THREE.HemisphereLight(0xffffff, 0xcdbfb2, 2.25));
     this.clay = new THREE.MeshStandardMaterial({ color: 0xd98a66, roughness: 0.85 });
     this.wire = new THREE.MeshBasicMaterial({ color: 0x1f3a34, wireframe: true });
-    this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, hair: 0 };
+    this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, eyes: 0, hair: 0 };
     this.home();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.renderer.setAnimationLoop(() => { if (canvas.offsetParent) { this.controls.update(); this.renderer.render(this.scene, this.camera); } });
@@ -103,12 +105,12 @@ export class Viewer {
             vec2 g = vMapUv * vec2(${(texture.width * 0.44).toFixed(1)}, 450.0), c = floor(g); float r = h21(c), tuft = 0.65 * soft(g / vec2(5.0, 16.0)) + 0.35 * soft(g / vec2(2.0, 9.0) + 31.0);
             vec2 o = fract(g) - 0.5 - (vec2(h21(c + 7.1), h21(c + 3.7)) - 0.5) * 0.5;
             if (vL > (0.25 + 0.75 * r) * smoothstep(0.2, 0.85, vH) || length(o) > 0.56 * (1.12 - vL)) discard;
-            diffuseColor.rgb *= mix(0.55, 1.3, vL) * (0.75 + 0.5 * h21(c + 1.3)) * (0.88 + 0.24 * tuft);`)
+            diffuseColor.rgb *= mix(0.45, 1.15, vL) * (0.75 + 0.5 * h21(c + 1.3)) * (0.88 + 0.24 * tuft);`)
           .replace('#include <opaque_fragment>', `
             vec3 H = normalize(normalize(vec3(-0.35, 0.45, 0.82)) + normalize(vViewPosition));
             float th = dot(normalize(vComb) , H) + (tuft - 0.5) * 0.28;
             float shine = pow(max(0.0, 1.0 - th * th), 26.0) * smoothstep(-0.1, 0.5, dot(normal, H));
-            outgoingLight += (diffuseColor.rgb * 1.5 + 0.035) * shine * (0.35 + 0.9 * h21(c + 5.5)) * vL;
+            outgoingLight += (diffuseColor.rgb * 1.4 + 0.018) * shine * (0.35 + 0.9 * h21(c + 5.5)) * vL;
             #include <opaque_fragment>`);
       };
       this.fur = new THREE.InstancedMesh(fg, mat, SHELLS);
@@ -125,7 +127,7 @@ export class Viewer {
     if (!this.res) return;
     const { pid, uv, base, skinTris } = this.res, pos = this.solid.attributes.position.array;
     pos.set(this.start);
-    for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; for (let i = 0; i < f.length; i++) pos[i * 3 + 2] += f[i] * v; }
+    for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; const [x, y, z] = DEPTHS[k].way || [0, 0, 1]; for (let i = 0; i < f.length; i++) if (f[i]) { const m = f[i] * v; pos[i * 3] += x * m; pos[i * 3 + 1] += y * m; pos[i * 3 + 2] += z * m; } }
     this.solid.setIndex(this.shade); this.solid.computeVertexNormals(); this.solid.setIndex(this.sealed); // shade without the flat base
     const nor = this.solid.attributes.normal.array, g = this.head.geometry, P = g.attributes.position.array, N = g.attributes.normal.array;
     for (let i = 0; i < pid.length; i++) {
@@ -139,12 +141,14 @@ export class Viewer {
 
   /** Colour sliders: brightness and warmth of the skin, brightness of the hair. Values run from -1 to 1. */
   paint() {
-    const { texture: t, skinArea } = this.res, { light, warm, hair } = this.tone, d = t.data, o = new Uint8ClampedArray(d);
-    if (light || warm || hair) {
+    const { texture: t, skinArea, eyes: lift } = this.res, d = t.data, o = new Uint8ClampedArray(d);
+    const light = this.tone.light, warm = this.tone.warm - 0.07, hair = this.tone.hair - 0.4, open = 0.6 + 0.4 * this.tone.eyes; // the middle of each slider
+    const clear = Float32Array.from({ length: 256 }, (_, v) => Math.exp(v / 280 * Math.max(0, open)));
+    {
       const table = (v, lift, tint) => 255 * Math.min(1, Math.max(0, (v / 255) ** (2 ** (-lift * 0.85)) * (1 + tint)));
       const make = (lift, w) => [w * 0.13, w * 0.02, -w * 0.17].map((k) => Float32Array.from({ length: 256 }, (_, v) => table(v, lift, k)));
       const S = make(light, warm), H = make(hair, 0);
-      for (let i = 0, p = 0; p < skinArea.length; i += 4, p++) { const a = skinArea[p] / 255; for (let k = 0; k < 3; k++) { const v = d[i + k]; o[i + k] = S[k][v] * a + H[k][v] * (1 - a); } }
+      for (let i = 0, p = 0; p < skinArea.length; i += 4, p++) { const a = skinArea[p] / 255; for (let k = 0; k < 3; k++) { const e = lift[p * 3 + k], v = e ? Math.min(255, d[i + k] * clear[e]) | 0 : d[i + k]; o[i + k] = S[k][v] * a + H[k][v] * (1 - a); } }
     }
     this.paper.getContext('2d').putImageData(new ImageData(o, t.width, t.height), 0, 0);
     this.map.needsUpdate = true;
@@ -167,10 +171,36 @@ export class Viewer {
     m.scale.setScalar(0.01); // centimetres to metres
     return new Blob([await new GLTFExporter().parseAsync(m, { binary: true })], { type: 'model/gltf-binary' });
   }
-  async stl() {
+  /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
+  printable(stand) {
+    const parts = [this.solid.clone()];
+    if (stand) {
+      const { uv, base, pid, index } = this.res, P = this.solid.attributes.position.array, ring = new THREE.Box3(), p = new THREE.Vector3();
+      const isBase = (i) => Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4;
+      for (const i of index) if (isBase(i)) ring.expandByPoint(p.fromArray(P, pid[i] * 3));
+      const all = parts[0]; all.computeBoundingBox();
+      const c = ring.getCenter(new THREE.Vector3()), r = ring.getSize(new THREE.Vector3()).multiplyScalar(0.5), low = all.boundingBox.min.y - 0.4;
+      // A column that ends inside the neck, on a foot wide enough to stand safely.
+      const post = new THREE.CylinderGeometry(1, 1.04, ring.max.y + 0.6 - (low - 0.7), 72); post.scale(r.x * 0.84, 1, r.z * 0.8); post.translate(c.x, (ring.max.y + 0.6 + low - 0.7) / 2, c.z);
+      const foot = new THREE.CylinderGeometry(1, 1.05, 1.4, 96); foot.scale(r.x * 1.12, 1, r.z * 1.2); foot.translate(c.x, low - 0.7, c.z);
+      parts.push(post, foot);
+    }
+    const pos = [];
+    for (const g of parts) { const f = g.index ? g.toNonIndexed() : g; pos.push(f.attributes.position.array); }
+    const out = new Float32Array(pos.reduce((n, a) => n + a.length, 0)); let o = 0;
+    for (const a of pos) { out.set(a, o); o += a.length; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(out, 3)); geo.computeBoundingBox();
+    return geo;
+  }
+  /** Width, depth and height in mm for a print of this height. All three always scale together. */
+  printSize(height, stand) {
+    const s = this.printable(stand).boundingBox.getSize(new THREE.Vector3()), k = height / s.y;
+    return { width: s.x * k, depth: s.z * k, height, ofLife: height / (s.y * 10) };
+  }
+  async stl(height = 100, stand = true) {
     const { STLExporter } = await import('three/addons/exporters/STLExporter.js');
-    const geo = this.solid.clone(); geo.computeBoundingBox();
-    const s = 80 / (geo.boundingBox.max.y - geo.boundingBox.min.y); // 80 mm tall, standing up
+    const geo = this.printable(stand), b = geo.boundingBox, s = height / (b.max.y - b.min.y);
+    geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); // centred, standing on the print bed
     geo.rotateX(Math.PI / 2); geo.scale(s, s, s);
     return new Blob([new STLExporter().parse(new THREE.Mesh(geo), { binary: true })], { type: 'model/stl' });
   }

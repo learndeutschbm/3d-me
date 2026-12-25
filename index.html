@@ -33,6 +33,7 @@
           <li><b>Measure the depth.</b> The side views show how far the nose, cheeks and jaw stand out. The stretching that a close phone camera causes is taken out.</li>
           <li><b>Shape the head.</b> A full head with ears and neck is bent to fit those points.</li>
           <li><b>Add the hair.</b> The hair outline in each photo sets how far the hair stands off the head.</li>
+          <li><b>Read the colour.</b> Skin colour is compared at thousands of points from every angle. Shine moves when you turn, real colour does not, so the shine can be removed.</li>
           <li><b>Paint it.</b> The face comes from the front photo, with shadows and glare evened out. The hair takes its light and dark from all of them.</li>
         </ol>
         <p>All of this runs on your device. Your photos are never uploaded.</p>
@@ -59,11 +60,16 @@
         <div data-page="colour" hidden>
           <label class="row">Skin brightness<input type="range" min="-1" max="1" step="0.02" value="0" data-tone="light"></label>
           <label class="row">Skin warmth<input type="range" min="-1" max="1" step="0.02" value="0" data-tone="warm"></label>
+          <label class="row">Lighten eyes<input type="range" min="-1.5" max="1.5" step="0.02" value="0" data-tone="eyes"></label>
           <label class="row">Hair brightness<input type="range" min="-1" max="1" step="0.02" value="0" data-tone="hair"></label>
           <button class="reset" data-reset="tone">Reset colour</button>
         </div>
         <div data-page="save" hidden>
-          <div class="actions"><button class="btn main" id="glb">Download 3D model (GLB)</button><button class="btn" id="stl">Download for 3D printing (STL)</button></div>
+          <h3>3D print</h3>
+          <div class="row"><label for="size">Height</label><span class="size"><input id="size" type="number" inputmode="decimal" min="0.5" step="0.5" value="4"><select id="unit" aria-label="Unit"><option value="25.4">inches</option><option value="10">cm</option><option value="1">mm</option></select></span></div>
+          <label class="row">Flat stand<input id="stand" type="checkbox" checked></label>
+          <p id="fit" role="status"></p>
+          <div class="actions"><button class="btn main" id="stl">Download for 3D printing (STL)</button><button class="btn" id="glb">Download 3D model in colour (GLB)</button></div>
         </div>
       </div>
     </section>

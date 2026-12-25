@@ -10,6 +10,7 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Runs fully in the browser. Photos are never uploaded, and `vercel.json` blocks requests to other sites.
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.
 - Sliders for depth (nose, brow, eyes, cheeks, lips, chin) and colour.
+- 3D print export (STL) at any height in inches, cm or mm with locked proportions, and an optional flat stand.
 - Can be installed as an app and works offline after the first use.
 
 ## Run it
