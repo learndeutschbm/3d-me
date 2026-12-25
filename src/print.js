@@ -49,7 +49,7 @@ function surface(made, box, back) {
   const ok = (i) => K[i] < -2.5 || (K[i] > 0 && F[i * 4] > -0.1 && (arm[i] || 0) < 0.45 && Math.max(F[i * 4 + 1] + sleeve, F[i * 4 + 2]) < 0.02);
   for (let k = 0; k < T.length; k += 3) {
     const a = T[k], b = T[k + 1], c = T[k + 2]; if (!ok(a) || !ok(b) || !ok(c)) continue;
-    const ax = (P[a * 3] - box[0]) / STEP, ay = (P[a * 3 + 1] - box[1]) / STEP, bx = (P[b * 3] - box[0]) / STEP, by = (P[b * 3 + 1] - box[1]) / STEP, cx = (P[c * 3] - box[0]) / STEP, cy = (P[c * 3 + 1] - box[1]) / STEP, det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay); if (Math.abs(det) < 1e-6) continue;
+    const ax = (P[a * 3] - box[0]) / STEP, ay = (P[a * 3 + 1] - box[1]) / STEP, bx = (P[b * 3] - box[0]) / STEP, by = (P[b * 3 + 1] - box[1]) / STEP, cx = (P[c * 3] - box[0]) / STEP, cy = (P[c * 3 + 1] - box[1]) / STEP, det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay); if (det * s < 1e-6) continue; // only cloth that faces this way
     for (let y = Math.max(0, Math.ceil(Math.min(ay, by, cy))); y <= Math.min(ny - 1, Math.max(ay, by, cy)); y++) for (let x = Math.max(0, Math.ceil(Math.min(ax, bx, cx))); x <= Math.min(nx - 1, Math.max(ax, bx, cx)); x++) {
       const u = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / det, v = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / det; if (u < -1e-4 || v < -1e-4 || u + v > 1.0001) continue;
       const h = P[a * 3 + 2] + u * (P[b * 3 + 2] - P[a * 3 + 2]) + v * (P[c * 3 + 2] - P[a * 3 + 2]), j = y * nx + x; if (!(z[j] * s >= h * s)) z[j] = h;
@@ -66,7 +66,7 @@ export async function prints(made, options, sash) {
     const back = place === 'back', small = place === 'chest'; let W = S * (small ? 0.62 : back ? 1.32 : 1.3) * o.size, H = W * c.height / c.width; const most = S * (small ? 0.75 : 1.75), k = Math.min(1, most / H); W *= k; H *= k;
     const cx = small ? S * 0.47 * (sash ? -1 : 1) : 0, cy = small ? ny - S * 0.92 : place === 'front' && badge ? ny - S * 1.38 - H / 2 : Math.min(ny - S * (back ? 0.42 : 0.62) - H / 2, ny - S * (back ? 0.85 : 0.95)), x0 = cx - W / 2, y0 = cy - H / 2, at = surface(made, [x0 - 1, y0 - 1, x0 + W + 1, y0 + H + 1], back), out1 = back ? -1 : 1;
     const point = (u, v) => { const x = back ? x0 + W * (1 - u) : x0 + W * u; return [x, y0 + H * (1 - v)]; }; // u to the right as it is read, v down
-    const lift = (x, y, h) => { const e = 0.5, z = at(x, y), gx = (at(x + e, y) - at(x - e, y)) / (2 * e) || 0, gy = (at(x, y + e) - at(x, y - e)) / (2 * e) || 0, l = Math.hypot(gx, gy, 1); if (h > 0.2 && l > 2.2) h = -0.45; return [x - out1 * gx / l * h, y - out1 * gy / l * h, z + out1 / l * h]; };
+    const lift = (x, y, h) => { const e = h > 0.2 || h < 0 ? 0.9 : 0.5, z = at(x, y), gx = (at(x + e, y) - at(x - e, y)) / (2 * e) || 0, gy = (at(x, y + e) - at(x, y - e)) / (2 * e) || 0, l = Math.hypot(gx, gy, 1); if ((h > 0.2 || h < 0) && !(l < 2.2 && Number.isFinite(at(x + e, y) + at(x - e, y)))) return [x, y, z - out1 * (h > 0.2 ? 1.6 : 1.6 - h)]; return [x - out1 * gx / l * h, y - out1 * gy / l * h, z + out1 / l * h]; };
     const nx = Math.ceil(W / 0.3), nh = Math.ceil(H / 0.3), pos = [], uv = [], idx = [];
     for (let j = 0; j <= nh; j++) for (let i = 0; i <= nx; i++) { const [x, y] = point(i / nx, j / nh); pos.push(...lift(x, y, 0.13)); uv.push(i / nx, 1 - j / nh); }
     for (let j = 0; j < nh; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, d = a + nx + 1, e = d + 1; if ([a, b, d, e].some((q) => Number.isNaN(pos[q * 3 + 2]))) continue; idx.push(a, d, b, b, d, e); }
@@ -89,7 +89,7 @@ function raised(c, W, H, point, lift, high) {
     const q = j * (nx + 1) + i, a = i && j && i < nx && j < nh ? d[q * 4 + 3] / 255 : 0, s = Math.min(1, Math.max(0, (a - 0.25) / 0.5)), [x, y] = point(i / nx, j / nh), p = lift(x, y, -0.45 + (high * level(q) + 0.45) * s * s * (3 - 2 * s)), r = lift(x, y, -1.1);
     pos.set(p, q * 3); pos.set(r, (n + q) * 3); if (Number.isNaN(p[2])) gone.push(q, x, y);
   }
-  if (gone.length) { let z = 0, k = 0; for (let q = 0; q < n; q++) if (!Number.isNaN(pos[(n + q) * 3 + 2])) { z += pos[(n + q) * 3 + 2]; k++; } z = k ? z / k : 0; const s = point(0, 0)[0] > point(1, 0)[0] ? 1 : -1; for (let i = 0; i < gone.length; i += 3) { const [q, x, y] = gone.slice(i, i + 3); pos.set([x * 0.9, y, z + s * 3], q * 3); pos.set([x * 0.9, y, z + s * 3.6], (n + q) * 3); } } // beyond the edge of the body: kept inside it
+  if (gone.length) { let z = 0, k = 0; for (let q = 0; q < n; q++) if (!Number.isNaN(pos[(n + q) * 3 + 2])) { z += pos[(n + q) * 3 + 2]; k++; } z = k ? z / k : 0; const s = point(0, 0)[0] > point(1, 0)[0] ? 1 : -1; for (let i = 0; i < gone.length; i += 3) { const [q, x, y] = gone.slice(i, i + 3); pos.set([x * 0.7, y, z + s * 4], q * 3); pos.set([x * 0.7, y, z + s * 4.6], (n + q) * 3); } } // beyond the edge of the body: kept inside it
   for (let j = 0; j < nh; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, e = a + nx + 1, f = e + 1; idx.push(a, e, b, b, e, f, n + a, n + b, n + e, n + b, n + f, n + e); }
   const side = (a, b) => idx.push(a, b, n + a, b, n + b, n + a);
   for (let i = 0; i < nx; i++) { side(i, i + 1); side(nh * (nx + 1) + i + 1, nh * (nx + 1) + i); } for (let j = 0; j < nh; j++) { side((j + 1) * (nx + 1), j * (nx + 1)); side(j * (nx + 1) + nx, (j + 1) * (nx + 1) + nx); }
