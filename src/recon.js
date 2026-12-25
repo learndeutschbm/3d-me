@@ -268,6 +268,38 @@ export function reconstruct(tpl, input, step) {
   // ---- 3. Hair: where it is, and how far it stands off the skull.
   step('hair');
   let nor = normalsOf(pos, skinTris);
+  // Forehead: in a side photo its edge stands against the background. Compare that edge with the model and move the bone there.
+  const curve = [];
+  for (const v of cams) {
+    if (v.kind !== 'side' || v.flip < 0) continue;
+    const g = project(v, pos, nor), { data, width } = v.image, s = v.cam.s, look = (x, y) => { const i = ((y | 0) * width + (x | 0)) * 4; return [data[i], data[i + 1], data[i + 2]]; };
+    for (let i = 0; i < tpl.np; i++) {
+      const y = P0[i * 3 + 1]; if (y < 4.6 || y > 10.5 || P0[i * 3 + 2] < 5 || Math.abs(g.face[i]) > 0.16 || !g.seen[i]) continue;
+      const l = Math.hypot(g.nx[i * 2], g.nx[i * 2 + 1]) || 1, dx = g.nx[i * 2] / l * s, dy = g.nx[i * 2 + 1] / l * s, X0 = g.uv[i * 2], Y0 = g.uv[i * 2 + 1];
+      if (!inside(v, X0 + dx * 1.6, Y0 + dy * 1.6) || !inside(v, X0 - dx * 1.6, Y0 - dy * 1.6)) continue;
+      if (Math.max(hairAt(v, X0, Y0), hairAt(v, X0 + dx * 0.6, Y0 + dy * 0.6), hairAt(v, X0 - dx * 0.8, Y0 - dy * 0.8)) > 0.25) continue;
+      let best = 0, where = 0;
+      const line = []; for (let t = -1.5; t <= 1.5; t += 0.05) line.push(look(X0 + dx * t, Y0 + dy * t));
+      for (let k = 8; k < line.length - 8; k++) {
+        let d = 0; for (let q = 0; q < 3; q++) { let a = 0, b = 0; for (let m = 1; m <= 7; m++) { a += line[k - m][q]; b += line[k + m][q]; } d += Math.abs(a - b) / 7; }
+        const t = -1.5 + k * 0.05; d *= 1 - 0.35 * Math.abs(t); if (d > best) { best = d; where = t; }
+      }
+      if (best > 60) curve.push([Math.abs(P0[i * 3]), y, where, v.trust || 1]);
+    }
+  }
+  if (curve.length > 14) {
+    const mid = median(curve.map((c) => c[2])), good = curve.filter((c) => Math.abs(c[2] - mid) < 0.45);
+    if (good.length > curve.length * 0.55) {
+      const move = new Float32Array(np);
+      for (let i = 0; i < tpl.np; i++) {
+        const x = Math.abs(P0[i * 3]), y = P0[i * 3 + 1], z = P0[i * 3 + 2]; if (z < 1 || y < 4.2) continue;
+        let a = 0, W = 0.6; for (const [cx, cy, t, k] of good) { const w = k * Math.exp(-((x - cx) ** 2) / 8 - (y - cy) ** 2 / 3); a += w * t; W += w; }
+        move[i] = clamp(a / W, -0.45, 0.45) * smooth(4.2, 6.2, y) * smooth(1, 5, z);
+      }
+      for (let i = 0; i < tpl.np; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] += nor[i * 3 + k] * move[i] * 0.8;
+      nor = normalsOf(pos, skinTris);
+    }
+  }
   const seenBy = cams.map((v) => project(v, pos, nor));
   const line = hairline;
   let hair = new Float32Array(np);
@@ -590,7 +622,8 @@ export function reconstruct(tpl, input, step) {
     const x = gf.uv[i * 2], y = gf.uv[i * 2 + 1], z = P0[i * 3 + 2], py = P0[i * 3 + 1];
     if (z < 0 || py < -9 || !gf.seen[i] || !inside(main, x, y) || gf.face[i] < 0.1) continue;
     const e = depthIn(x, y), high = py > 6; // the forehead reaches past the outline, up to the hair
-    const low = py < -1.5, side0 = high ? 1 : low && beard > 0.3 ? smooth(0, 0.5, e) : beard > 0.3 ? smooth(0.1, 1.2, e) : smooth(0.2, 1.7, e), top = smooth(4.5, 7.5, py), edge = side0 * (1 - top) + smooth(-0.5, 0.6, e) * top, inner = smooth(beard > 0.3 ? 0.6 : 0.8, beard > 0.3 ? 1.4 : 1.8, e) * (1 - smooth(5.6, 7.4, py));
+    const low = py < -1.5, side0 = high ? 1 : low && beard > 0.3 ? smooth(0, 0.5, e) : beard > 0.3 ? smooth(0.1, 1.2, e) : smooth(0.2, 1.7, e), top = smooth(4.5, 7.5, py), r4 = main.cam.s * 0.25, bare = 1 - smooth(0.2, 0.55, Math.max(hairAt(main, x, y), hairAt(main, x - r4, y), hairAt(main, x + r4, y))),
+      open = smooth(-4.5, -3.2, e) * bare * smooth(3.2, 5, z), edge = side0 * (1 - top) + Math.max(smooth(-0.5, 0.6, e) * bare, open) * top, inner = Math.max(smooth(beard > 0.3 ? 0.6 : 0.8, beard > 0.3 ? 1.4 : 1.8, e) * (1 - smooth(5.6, 7.4, py)), open * smooth(5.6, 7.4, py));
     lit(i, rgb(main, x, y, tmp));
     face[i] = edge * smooth(0.18, 0.5, gf.face[i]) * Math.max(inner, skinLike(tmp), low ? beardLike(tmp) : 0);
   }
@@ -656,12 +689,28 @@ export function reconstruct(tpl, input, step) {
 
   // Where hair begins, the skin gets a soft shadow, so hair and forehead belong together.
   const root = hair.slice(); relax(root, 5, 0.3);
-  const rootShade = Float32Array.from(root, (h, i) => i < tpl.np && P0[i * 3 + 1] > -1 ? 1 - 0.42 * smooth(0.02, 0.6, h) : 1);
+  const rootShade = Float32Array.from(root, (h, i) => i < tpl.np && P0[i * 3 + 1] > -1 ? 1 - 0.3 * smooth(0.05, 0.6, h) : 1);
 
   // A soft shadow under the jaw and behind the ears.
   for (let i = 0; i < tpl.np; i++) if (!known[i]) {
     const y = P0[i * 3 + 1], z = P0[i * 3 + 2], s = 1 - 0.24 * smooth(0.15, 0.95, -nor[i * 3 + 1]) * smooth(-4, -6.5, y) * smooth(-2, 3, z) - 0.12 * smooth(-7, -8.6, y) * smooth(-13, -9, y) * smooth(0, 5, z);
     for (let k = 0; k < 3; k++) col[i * 3 + k] *= s;
+  }
+
+  // Beard: how dense it is at every point, joined up with the sideburns.
+  const stubble = new Float32Array(np);
+  if (beard > 0.3) {
+    for (let i = 0; i < tpl.np; i++) if (known[i] && P0[i * 3 + 1] < (Math.abs(P0[i * 3]) < 4.6 ? -1.9 : 1.5) && P0[i * 3 + 2] > 0) stubble[i] = beardLike(at(col, i)) * (hair[i] < 0.5 ? 1 : 0);
+    relax(stubble, 2, 0.4);
+    let sum = 0, n = 0; for (let i = 0; i < tpl.np; i++) { const x = Math.abs(P0[i * 3]), y = P0[i * 3 + 1], z = P0[i * 3 + 2]; if (x > 5 && y < -2 && y > -5 && z > 1 && z < 5) { sum += stubble[i]; n++; } }
+    const jaw = n ? sum / n : 0;
+    if (jaw > 0.12) for (let i = 0; i < tpl.np; i++) {
+      const x = Math.abs(P0[i * 3]), y = P0[i * 3 + 1], z = P0[i * 3 + 2], strip = smooth(5, 5.9, x) * smooth(1.3, 2, z) * smooth(5.4, 4, z) * smooth(-4.6, -3.2, y + (z - 2) * 0.3) * smooth(1.8, 0.8, y) * (hair[i] < 0.5 ? 1 : 0);
+      stubble[i] = Math.max(stubble[i], strip * Math.min(0.7, jaw * 1.4));
+    }
+    relax(stubble, 1, 0.5);
+    // The skin under it is a little darker too, also where no photo shows it.
+    for (let i = 0; i < tpl.np; i++) if (!known[i]) for (let k = 0; k < 3; k++) col[i * 3 + k] *= 1 - 0.4 * stubble[i];
   }
 
   // Hair: which photos show each point well.
@@ -672,13 +721,13 @@ export function reconstruct(tpl, input, step) {
     return { v, uv: g.uv, w };
   });
 
-  const H = 1024, TW = 256 * U, out = new Uint8ClampedArray(TW * H * 4);
+  const H = 1408, TW = 320 * U, out = new Uint8ClampedArray(TW * H * 4);
   const grain = Float32Array.from({ length: 65536 }, (_, i) => { const s = Math.sin(i * 12.9898) * 43758.5453; return s - Math.floor(s); });
   const hash = (a, b) => grain[((b & 255) * 197 & 255) << 8 | (a & 255)];
   const noise = (x, y) => { const a = Math.floor(x), b = Math.floor(y), u = x - a, t = y - b, f = u * u * (3 - 2 * u), g = t * t * (3 - 2 * t); return (hash(a, b) * (1 - f) + hash(a + 1, b) * f) * (1 - g) + (hash(a, b + 1) * (1 - f) + hash(a + 1, b + 1) * f) * g; };
   const relief = new Uint8ClampedArray(TW * H).fill(128), skinArea = new Uint8ClampedArray(TW * H).fill(255), eyes = new Uint8ClampedArray(TW * H * 3);
   let painted = 0; // colour points taken straight from the photos
-  const PA = TW * 8 / U, PB = TW * 9 / U, tex = [0, 0, 0];
+  const PA = TW * 8 / U, PB = TW * 9 / U, tex = [0, 0, 0], g2 = [0, 0, 0];
   raster(index, TW, H, (i) => [uv[i * 2] * TW, uv[i * 2 + 1] * H], (px, ia, ib, ic, u, w, t) => {
     const a = pid[ia], b = pid[ib], c = pid[ic], xx = px % TW, patch = xx > PA && xx < PB, i = px * 4;
     const h = patch ? 0 : hair[a] * u + hair[b] * w + hair[c] * t;
@@ -686,7 +735,7 @@ export function reconstruct(tpl, input, step) {
     const a2 = a * 2, b2 = b * 2, c2 = c * 2, a3 = a * 3, b3 = b * 3, c3 = c * 3;
     let r = 0, g = 0, bl = 0;
     if (h < 0.99) {
-      const yy = (px / TW) | 0, v = 0.965 + 0.025 * hash(xx, yy) + 0.045 * noise(xx * 0.22, yy * 0.22);
+      const yy = (px / TW) | 0, v = 0.965 + 0.025 * hash(xx, yy) + 0.045 * noise(xx * 0.176, yy * 0.16);
       r = (col[a3] * u + col[b3] * w + col[c3] * t) * v; g = (col[a3 + 1] * u + col[b3 + 1] * w + col[c3 + 1] * t) * v; bl = (col[a3 + 2] * u + col[b3 + 2] * w + col[c3 + 2] * t) * v;
     }
     if (f > 0.01) {
@@ -706,7 +755,7 @@ export function reconstruct(tpl, input, step) {
       let k = q.w[a] * u + q.w[b] * w + q.w[c] * t; if (k < 0.02) continue;
       const own = f * f, m = k * k / (k * k + own * 1.6 + 1e-6) * smooth(0, 0.35, k), x = q.uv[a2] * u + q.uv[b2] * w + q.uv[c2] * t, y = q.uv[a2 + 1] * u + q.uv[b2 + 1] * w + q.uv[c2 + 1] * t, z = P0[a3 + 2] * u + P0[b3 + 2] * w + P0[c3 + 2] * t, lead = m * smooth(9.2, 7.2, z);
       if (lead < 0.01 || !inside(q.v, x, y)) continue;
-      rgb(q.v, x, y, tex); const g2 = [0, 1, 2].map((n) => tex[n] * (q.tune[a3 + n] * u + q.tune[b3 + n] * w + q.tune[c3 + n] * t)), l = (g2[0] * 0.3 + g2[1] * 0.59 + g2[2] * 0.11) / skinLum, over = smooth(1.08, 1.4, l) * 0.85;
+      rgb(q.v, x, y, tex); for (let n = 0; n < 3; n++) g2[n] = tex[n] * (q.tune[a3 + n] * u + q.tune[b3 + n] * w + q.tune[c3 + n] * t); const l = (g2[0] * 0.3 + g2[1] * 0.59 + g2[2] * 0.11) / skinLum, over = smooth(1.08, 1.4, l) * 0.85;
       for (let n = 0; n < 3; n++) g2[n] += (skin[n] * 1.06 - g2[n]) * over;
       r += (g2[0] - r) * lead; g += (g2[1] - g) * lead; bl += (g2[2] - bl) * lead; painted++;
     }
@@ -734,7 +783,7 @@ export function reconstruct(tpl, input, step) {
   const bx = Math.round(tpl.base[0] / U * TW), by = Math.round(tpl.base[1] * H);
   for (let y = by - 10; y < by + 10; y++) for (let x = bx - 4; x < bx + 7; x++) out.set([skin[0] * 0.8, skin[1] * 0.8, skin[2] * 0.8, 255], (y * TW + x) * 4);
   bleed(out, TW, H, skinArea, skin);
-  return { beard, bare, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
+  return { beard, bare, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
 }
 
 const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
@@ -744,7 +793,7 @@ const joinU = (a, b) => { const r = new Uint32Array(a.length + b.length); r.set(
     and ends where the hair ends in the photo. */
 function growStrands({ pos, nor, near, skinTris, hair, deep, curl, views, hairAt, inside, rgb, hairCol }) {
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-  const STEPS = 11, LOCKS = 1500, EACH = 24, tris = [], sum = [];
+  const STEPS = 9, FINE = 2, OUT = (STEPS - 1) * FINE + 1, LOCKS = 2000, EACH = 26, tris = [], sum = [];
   let total = 0;
   for (let k = 0; k < skinTris.length; k += 3) {
     const [a, b, c] = [skinTris[k], skinTris[k + 1], skinTris[k + 2]]; if (Math.min(hair[a], hair[b], hair[c]) < 0.55) continue;
@@ -755,7 +804,7 @@ function growStrands({ pos, nor, near, skinTris, hair, deep, curl, views, hairAt
   const real = views.filter((v) => v.tone), tones = real.map((v) => Math.max(14, v.tone[0] * 0.3 + v.tone[1] * 0.59 + v.tone[2] * 0.11));
   // The head without hair hides nothing in front of it, so only "is there hair in the photo" counts.
   const place = (v, p) => { const q = seenAt(v.cam, [p[0] * v.flip, p[1], p[2]]); return [q[0], -q[1]]; };
-  const P = new Float32Array(LOCKS * EACH * STEPS * 3), C = new Float32Array(LOCKS * EACH * STEPS * 3), root = new Uint32Array(LOCKS * EACH * STEPS), line = [], tmp = [0, 0, 0];
+  const P = new Float32Array(LOCKS * EACH * OUT * 3), C = new Uint8Array(LOCKS * EACH * OUT * 3), root = new Uint16Array(LOCKS * EACH * OUT), line = new Uint32Array(LOCKS * EACH * OUT * 2), tmp = [0, 0, 0], KP = [], KC = []; let nl = 0;
   let n = 0;
   for (let l = 0; l < LOCKS; l++) {
     const pick = rnd() * total; let lo = 0, hi = sum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (sum[m] < pick) lo = m + 1; else hi = m; }
@@ -770,7 +819,7 @@ function growStrands({ pos, nor, near, skinTris, hair, deep, curl, views, hairAt
     const long = (0.5 + 2.3 * tall) * (0.65 + 0.7 * rnd()), wide = (0.1 + 0.3 * tall) * (0.6 + 0.8 * rnd()) * (0.5 + 0.5 * curl), turns = 2.2 + 2.2 * rnd(), start = rnd() * 6.283, rise = 0.3 + 0.75 * tall * rnd(), shade = 0.7 + 0.5 * rnd();
     for (let h = 0; h < EACH; h++) {
       const a = (rnd() + rnd() - 1) * (0.32 + 0.2 * tall), b = (rnd() + rnd() - 1) * (0.32 + 0.2 * tall), own = long * (0.75 + 0.4 * rnd()), late = (rnd() - 0.5) * 0.7, loose = 0.8 + 0.5 * rnd(), tone = shade * (0.8 + 0.4 * rnd());
-      const first = n; let misses = 0;
+      let m0 = 0;
       for (let t = 0; t < STEPS; t++) {
         const s = t / (STEPS - 1), go = own * s, pull = 1 - 0.55 * s, r = wide * loose * smooth(0, 0.35, s), g = start + late + turns * 1.9 * go / Math.max(1, 0.7 * own), up = rise * Math.sin(Math.min(1, s * 1.15) * 2.7) - 0.12 + r * Math.sin(g) * 0.8, p = [0, 0, 0];
         for (let q = 0; q < 3; q++) p[q] = o[q] + side[q] * (a * pull + r * Math.cos(g)) + fall[q] * (b * pull + go * 0.85) + N[q] * up;
@@ -781,15 +830,38 @@ function growStrands({ pos, nor, near, skinTris, hair, deep, curl, views, hairAt
           if (m < 0.3 && face > -0.25) { bad = true; break; }
           if (m > 0.5 && face > 0.15) { rgb(v, x, y, tmp); const b2 = (tmp[0] * 0.3 + tmp[1] * 0.59 + tmp[2] * 0.11) / tones[c], e = face * face * (c ? 0.8 : 1) * smooth(1.75, 1.25, b2); /* brighter than that is the wall shining through */ light += e * clamp(b2, 0.35, 1.6); weight += e; }
         }
-        if (bad && t > 0) break; if (bad) { misses = 1; break; }
+        if (bad) { if (!t) m0 = 0; break; }
         const guess = tone * (0.7 + 0.45 * s), sure = smooth(0, 0.3, weight), k2 = (weight ? light / weight : 1) * sure * (0.85 + 0.15 * tone) + guess * (1 - sure);
-        P.set(p, n * 3); for (let q = 0; q < 3; q++) C[n * 3 + q] = clamp(hairCol[q] * k2, 0, 255) / 255; root[n] = ids[0]; n++;
+        KP[m0] = p; KC[m0] = k2; m0++;
       }
-      if (misses || n - first < 3) { n = first; continue; }
-      for (let t = first; t < n - 1; t++) line.push(t, t + 1);
+      if (m0 < 3) continue;
+      // A smooth curve through the points, so no strand has corners.
+      for (let t = 0; t < m0 - 1; t++) for (let f = 0; f < FINE + (t === m0 - 2 ? 1 : 0); f++) {
+        const x = f / FINE, p0 = KP[Math.max(0, t - 1)], p1 = KP[t], p2 = KP[t + 1], p3 = KP[Math.min(m0 - 1, t + 2)], c = KC[t] * (1 - x) + KC[t + 1] * x;
+        for (let q = 0; q < 3; q++) { P[n * 3 + q] = 0.5 * (2 * p1[q] + (p2[q] - p0[q]) * x + (2 * p0[q] - 5 * p1[q] + 4 * p2[q] - p3[q]) * x * x + (3 * p1[q] - p0[q] - 3 * p2[q] + p3[q]) * x * x * x); C[n * 3 + q] = clamp(hairCol[q] * c, 0, 255); }
+        root[n] = ids[0]; if (t || f) { line[nl++] = n - 1; line[nl++] = n; } n++;
+      }
     }
   }
-  return { pos: P.slice(0, n * 3), col: C.slice(0, n * 3), root: root.slice(0, n), line: new Uint32Array(line) };
+  return { pos: P.slice(0, n * 3), col: C.slice(0, n * 3), root: root.slice(0, n), line: line.slice(0, nl) };
+}
+
+/** Short beard hairs, where the photos show a beard. */
+function growBeard({ pos, nor, skinTris, stubble, hairCol, col }) {
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const P = [], C = [], root = [], line = [], lum = hairCol[0] * 0.3 + hairCol[1] * 0.59 + hairCol[2] * 0.11, dim = Math.min(1, 46 / (lum + 1));
+  for (let k = 0; k < skinTris.length; k += 3) {
+    const id = [skinTris[k], skinTris[k + 1], skinTris[k + 2]], d = (stubble[id[0]] + stubble[id[1]] + stubble[id[2]]) / 3; if (d < 0.12) continue;
+    const A = at(pos, id[0]), u = at(pos, id[1]).map((v, q) => v - A[q]), w = at(pos, id[2]).map((v, q) => v - A[q]), size = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+    let count = size * 62 * smooth(0.12, 1, d) ** 1.3; count = Math.floor(count) + (rnd() < count % 1 ? 1 : 0);
+    for (let c = 0; c < count; c++) {
+      let a = rnd(), b = rnd(); if (a + b > 1) { a = 1 - a; b = 1 - b; }
+      const o = [0, 1, 2].map((q) => A[q] + u[q] * a + w[q] * b), N = at(nor, id[0]), side = Math.sign(o[0]) || 1, fall = [side * 0.25 * rnd() + (rnd() - 0.5) * 0.7, -1, 0.35 * rnd()], away = dot(fall, N), dir = unit(fall.map((v, q) => v - N[q] * away));
+      const long = (0.1 + 0.2 * rnd()) * (0.5 + 0.6 * d), lift = 0.12 + 0.22 * rnd(), mix = 0.3 + 0.45 * rnd(), under = at(col, id[0]), n = root.length;
+      for (let t = 0; t < 3; t++) { const s = t / 2; for (let q = 0; q < 3; q++) { P.push(o[q] + dir[q] * long * s + N[q] * (0.012 + long * lift * s * (1 - 0.45 * s))); C.push(clamp(under[q] * (1 - mix) * 0.9 + hairCol[q] * dim * mix, 0, 255)); } root.push(id[0]); if (t) line.push(n + t - 1, n + t); }
+    }
+  }
+  return root.length > 60 ? { pos: new Float32Array(P), col: new Uint8Array(C), root: new Uint16Array(root), line: new Uint32Array(line) } : null;
 }
 
 // Hair tied up at the back: in a side photo it sticks out behind the head.

@@ -164,7 +164,7 @@ async function build() {
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
     viewer.show(res); mine = null; kept(); fit(); autosave();
-    $('built').textContent = `Built in ${total} s · ${res.points.toLocaleString('en')} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
+    $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
   } catch (e) {
@@ -193,6 +193,7 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
 });
 
 // ---- Saved heads
+const allPoints = (r) => (r.points + (r.strands?.root.length || 0) + (r.whiskers?.root.length || 0)).toLocaleString('en'); // colour from the photos, and hair
 let mine = null; // the saved entry now on screen, if any
 const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure-title').textContent = title; $('sure-text').textContent = text; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes'); d.showModal(); });
 const askName = (old) => new Promise((ok) => { const d = $('naming'), i = $('name-in'); i.value = old; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes' ? i.value.trim() || old : null); d.showModal(); i.select(); });
@@ -225,7 +226,7 @@ async function reopen(e) {
     screen('result'); viewer ??= new Viewer($('three'));
     const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); Object.assign(viewer, s);
     await viewer.show(h.res); mine = e; kept(); sync(); fit();
-    $('built').textContent = `${e.name} · ${h.res.points.toLocaleString('en')} points`; say('');
+    $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
 }
 async function store(name, own) {

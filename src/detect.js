@@ -9,10 +9,11 @@ export const PAIRS = (() => {
 })();
 /** The triangles between the face points, for finding the same spot of skin in every picture. */
 export const TRIANGLES = (() => { const e = FaceLandmarker.FACE_LANDMARKS_TESSELATION, out = []; for (let i = 0; i + 2 < e.length; i += 3) out.push(e[i].start, e[i + 1].start, e[i + 2].start); return new Uint16Array(out); })();
-export const POINTS = 468 + PAIRS.length / 2;
+export const POINTS = 468 + PAIRS.length / 2 + TRIANGLES.length;
 export const spread = (get) => { // all points of one face, from a function that gives the 468
   const p = Array.from({ length: 468 }, (_, i) => get(i));
   for (let i = 0; i < PAIRS.length; i += 2) { const a = p[PAIRS[i]], b = p[PAIRS[i + 1]]; p.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
+  for (let i = 0; i < TRIANGLES.length; i += 3) for (let k = 0; k < 3; k++) { const a = p[TRIANGLES[i + k]], b = p[TRIANGLES[i + (k + 1) % 3]], c = p[TRIANGLES[i + (k + 2) % 3]]; p.push([a[0] * 0.6 + b[0] * 0.2 + c[0] * 0.2, a[1] * 0.6 + b[1] * 0.2 + c[1] * 0.2]); }
   return p;
 };
 
@@ -91,12 +92,12 @@ export async function liveParts(frame, lm, px) {
   const [ax, ay] = P(152), [bx, by] = P(10), tall = Math.hypot(bx - ax, by - ay), up = [(bx - ax) / tall, (by - ay) / tall], size = tall * 2.7;
   const m = hairMask(hair, frame, { x: (ax + bx) / 2 + up[0] * tall * 0.2 - size / 2, y: (ay + by) / 2 + up[1] * tall * 0.2 - size / 2, size });
   const is = (x, y) => { const a = Math.round((x - m.x) / m.size * m.w), b = Math.round((y - m.y) / m.size * m.h); return a >= 0 && b >= 0 && a < m.w && b < m.h && x >= 0 && y >= 0 && x < w && y < h && m.data[b * m.w + a] > 127; };
-  const rel = (x, y) => [(x - bx) / tall, (y - by) / tall], tops = [], brow = [], step = tall / 34;
+  const rel = (x, y) => [(x - bx) / tall, (y - by) / tall], tops = [], brow = [], step = tall / 46;
   let top = h;
   for (let j = 0, y = by - tall * 0.9; y < by + tall * 0.75; y += step * 0.87, j++) for (let x = bx - tall * 1.1 + (j % 2) * step / 2; x < bx + tall * 1.1; x += step) if (is(x, y)) { tops.push(rel(x, y)); top = Math.min(top, y); }
   // Forehead: from the highest face points up to where the hair begins.
-  const arc = [54, 103, 67, 109, 10, 338, 297, 332, 284].map(P), gap = tall / 40;
-  for (let i = 0; i < arc.length - 1; i++) for (let q = 0; q < 1; q += 0.25) {
+  const arc = [54, 103, 67, 109, 10, 338, 297, 332, 284].map(P), gap = tall / 64;
+  for (let i = 0; i < arc.length - 1; i++) for (let q = 0; q < 1; q += 0.125) {
     const x = arc[i][0] + (arc[i + 1][0] - arc[i][0]) * q, y = arc[i][1] + (arc[i + 1][1] - arc[i][1]) * q, col = [];
     for (let t = gap; t < tall * 0.35; t += gap) { const u = x + up[0] * t, v = y + up[1] * t; if (is(u, v)) { brow.push(...col); break; } col.push(rel(u, v)); }
   }
@@ -129,7 +130,7 @@ export async function liveParts(frame, lm, px) {
       if (turned > 0.18 && found.length > 5) out.ears.push(...found.map((f) => f[0]));
     }
     // Neck: skin below the chin, row by row from the middle outwards.
-    for (let t = 0.05; t < 0.5; t += 0.03) for (const dir of [-1, 1]) for (let q = dir < 0 ? 0 : 1, miss = 0; q < 26 && miss < 2; q++) {
+    for (let t = 0.05; t < 0.5; t += 0.03) for (const dir of [-1, 1]) for (let q = dir < 0 ? 0 : 1, miss = 0; q < 36 && miss < 3; q++) {
       const x = ax - up[0] * t * tall + dir * q * step, y = ay - up[1] * t * tall, c = see(x, y); if (c && skinny(c, 0.3) && !dark(c)) out.neck.push(rel(x, y)); else if (q * step > half * 0.5) miss++;
     }
   }

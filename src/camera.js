@@ -74,7 +74,7 @@ export async function openCamera({ next, take, skip, turns }) {
   const dots = (lm, frame, box) => {
     const c = $('dots'), r = Math.min(2, devicePixelRatio); c.width = box.width * r; c.height = box.height * r;
     const d = c.getContext('2d');
-    if (lm) { d.fillStyle = '#ffffffd0'; for (const [x, y] of spread((i) => [lm[i].x * c.width, lm[i].y * c.height])) d.fillRect(x - r * 0.6, y - r * 0.6, r * 1.2, r * 1.2); }
+    if (lm) { d.fillStyle = '#ffffffd0'; for (const [x, y] of spread((i) => [lm[i].x * c.width, lm[i].y * c.height])) d.fillRect(x - r * 0.5, y - r * 0.5, r, r); }
     if (lm && top) { // hair and forehead, moved along with the face
       const a = lm[152], b = lm[10], bx = b.x * c.width, by = b.y * c.height, tall = Math.hypot(bx - a.x * c.width, by - a.y * c.height);
       for (const [list, colour, s] of [[top.neck, '#9ed8ff', 0.9], [top.ears, '#ff9ec4', 1.1], [top.forehead, '#ffffff', 0.8], [top.beard, '#8ff0b4', 1], [top.hair, '#ffc46b', 1]]) { d.fillStyle = colour; for (const [x, y] of list) d.fillRect(bx + x * tall - r * s, by + y * tall - r * s, r * s * 2, r * s * 2); }
