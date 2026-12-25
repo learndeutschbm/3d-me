@@ -13,6 +13,10 @@ const median = (a, w) => {
   return o.at(-1)?.[0];
 };
 
+const LINE = [[-9, -4.6], [-4, -4.2], [-3, -1.5], [-2.3, 2.6], [-1.6, 4.3], [0.9, 4.2], [1.7, 2.6], [2.6, 2.4], [4, 4.6], [6, 7.8], [8.5, 9.8], [10.5, 10.4]];
+/** Height where the hair starts, for every depth of the head. */
+export const hairline = (z) => { if (z <= -9) return -4.6; for (let i = 1; i < LINE.length; i++) if (z < LINE[i][0]) { const [a, b] = LINE[i - 1], [c, d] = LINE[i]; return b + (d - b) * (z - a) / (c - a); } return 10.4; };
+
 export function parseTemplate(buf) {
   const [np, nr, ni, nl] = new Uint32Array(buf, 0, 4);
   let o = 16;
@@ -51,7 +55,7 @@ function solve(A, n, B, m) { // Gaussian elimination, B has m columns
   return B;
 }
 
-function normalsOf(pos, tris) {
+export function normalsOf(pos, tris) {
   const n = new Float32Array(pos.length);
   for (let i = 0; i < tris.length; i += 3) {
     const a = tris[i] * 3, b = tris[i + 1] * 3, c = tris[i + 2] * 3;
@@ -214,6 +218,8 @@ export function reconstruct(tpl, input, step) {
   const SKULL = (y) => clamp(7.0 + y * 0.215, 6.3, 7.85); // half width of the skull without the ears
   for (let i = 0; i < np; i++) { const [x, y, z] = at(P0, i), out = Math.abs(x) - SKULL(y); if (out > 0 && z > -3 && z < 2.2 && y > -3.6 && y < 4.7) pos[i * 3] -= Math.sign(x) * out * 0.34 * K[0]; }
 
+  const bare = pos.slice(); // the head without hair, for comparing and mixing faces
+
   // Photos never line up perfectly, so remember how far each face point is off and shift the photo to match.
   f0.cam = fitLens(X, f0, f0.w, focalOf(f0), 6);
   const main = { ...f0, off: X.map((p, i) => { const [x, y] = seenAt(f0.cam, p); return [f0.q[i][0] - x, f0.q[i][1] - y]; }), pts: X, flip: 1 };
@@ -260,8 +266,7 @@ export function reconstruct(tpl, input, step) {
   step('hair');
   let nor = normalsOf(pos, skinTris);
   const seenBy = cams.map((v) => project(v, pos, nor));
-  const LINE = [[-9, -4.6], [-4, -4.2], [-3, -1.5], [-2.3, 2.6], [-1.6, 4.3], [0.9, 4.2], [1.7, 2.6], [2.6, 2.4], [4, 4.6], [6, 7.8], [8.5, 9.8], [10.5, 10.4]];
-  const line = (z) => { if (z <= -9) return -4.6; for (let i = 1; i < LINE.length; i++) if (z < LINE[i][0]) { const [a, b] = LINE[i - 1], [c, d] = LINE[i]; return b + (d - b) * (z - a) / (c - a); } return 10.4; };
+  const line = hairline;
   let hair = new Float32Array(np);
   const allow = new Float32Array(np);
   let bald = 0, baldW = 0;
@@ -383,6 +388,12 @@ export function reconstruct(tpl, input, step) {
   }
   const tones = [main, ...cams].filter((v) => v.tone), hairCol = tones.length ? tones[0].tone : [48, 38, 32];
 
+  // Eye colour: a ring between pupil and edge of each iris.
+  const iris = [];
+  for (const c of [468, 473]) if (main.lm[c + 4]) for (let k = 1; k <= 4; k++) for (const f of [0.55, 0.7]) {
+    const o = main.lm[c], e = main.lm[c + k], x = o[0] + (e[0] - o[0]) * f, y = -(o[1] + (e[1] - o[1]) * f); if (inside(main, x, y)) iris.push([...rgb(main, x, y, tmp)]);
+  }
+  const eyeCol = iris.length > 6 ? med(iris) : [80, 55, 40];
   const deep = (v, x, y) => { const r = 0.45 * v.cam.s; return Math.min(hairAt(v, x, y), hairAt(v, x - r, y), hairAt(v, x + r, y), hairAt(v, x, y - r), hairAt(v, x, y + r)); };
   const skinLike = (p) => {
     const a = p[0] + p[1] + p[2] + 12, b = skin[0] + skin[1] + skin[2] + 12;
@@ -614,7 +625,7 @@ export function reconstruct(tpl, input, step) {
   const bx = Math.round(tpl.base[0] / U * TW), by = Math.round(tpl.base[1] * H);
   for (let y = by - 10; y < by + 10; y++) for (let x = bx - 4; x < bx + 7; x++) out.set([skin[0] * 0.8, skin[1] * 0.8, skin[2] * 0.8, 255], (y * TW + x) * 4);
   bleed(out, TW, H, skinArea, skin);
-  return { eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: dense * looks.length, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, length: clamp(usual * 0.3, 0.12, 0.4), used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
+  return { bare, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: dense * looks.length, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, length: clamp(usual * 0.3, 0.12, 0.4), used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
 }
 
 const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
@@ -665,7 +676,7 @@ function findBun(cams, pos, hair, hairAt, inside) {
   return { pos: new Float32Array(P), index: new Uint32Array(T), tris: new Uint32Array(T.map((i) => PID[i])), pid: new Uint32Array(PID), uv: new Float32Array(UV) };
 }
 
-function longHair(v, pos, hair, hairAt, inside) {
+export function longHair(v, pos, hair, hairAt, inside) {
   const { cam } = v, STEP = 0.4, TOP = 8, rows = [];
   const px = (x, y) => { const [a, b] = seenAt(cam, [x, y, 1]); return [a, -b]; };
   for (let y = TOP; y > -14; y -= STEP) {
@@ -748,7 +759,7 @@ function longHair(v, pos, hair, hairAt, inside) {
   return { pos: new Float32Array(P), index: new Uint32Array(T), tris: new Uint32Array(T.map((i) => PID[i])), pid: new Uint32Array(PID), uv: new Float32Array(UV) };
 }
 
-function raster(index, W, H, place, put) {
+export function raster(index, W, H, place, put) {
   const spot = new Map(), get = (i) => { let p = spot.get(i); if (!p) spot.set(i, p = place(i)); return p; };
   for (let i = 0; i < index.length; i += 3) {
     const a = index[i], b = index[i + 1], c = index[i + 2], A = get(a), B = get(b), C = get(c), ax = A[0], ay = A[1], bx = B[0], by = B[1], cx = C[0], cy = C[1];
@@ -763,7 +774,7 @@ function raster(index, W, H, place, put) {
   }
 }
 
-function bleed(d, W, H, area, rest) { // grow the picture past its edges so seams stay invisible
+export function bleed(d, W, H, area, rest) { // grow the picture past its edges so seams stay invisible
   let ring = [];
   const next = (i) => { const x = i % W; return [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]; };
   const n = W * H;

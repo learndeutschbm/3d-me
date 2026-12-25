@@ -11,6 +11,7 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.
 - Sliders for depth (nose, brow, eyes, cheeks, lips, chin) and colour.
 - 3D print export (STL) at any height in inches, cm or mm with locked proportions, and an optional flat stand.
+- Two people: compares two faces (similarity per feature, difference map) or mixes them into a cartoon child, as a picture, GLB or STL.
 - Can be installed as an app and works offline after the first use.
 
 ## Run it

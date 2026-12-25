@@ -32,6 +32,7 @@ export class Viewer {
     this.scene.add(this.camera, new THREE.HemisphereLight(0xffffff, 0xcdbfb2, 2.25));
     this.clay = new THREE.MeshStandardMaterial({ color: 0xd98a66, roughness: 0.85 });
     this.wire = new THREE.MeshBasicMaterial({ color: 0x1f3a34, wireframe: true });
+    this.heat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
     this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, eyes: 0, hair: 0 };
     this.home();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
@@ -43,7 +44,7 @@ export class Viewer {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     const half = Math.tan(THREE.MathUtils.degToRad(12));
-    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half * Math.max(1, 0.86 * h / w)));
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half * Math.max(1, (this.tight ? 0.62 : 0.86) * h / w)));
     this.camera.updateProjectionMatrix();
   }
   home() {
@@ -119,6 +120,11 @@ export class Viewer {
       this.scene.add(this.fur);
     }
     this.scene.add(this.head);
+    this.shirt = null;
+    if (res.shirt) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(res.shirt.pos, 3)); g.setIndex(new THREE.BufferAttribute(res.shirt.tris, 1)); g.computeVertexNormals();
+      this.shirt = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: res.shirt.colour, roughness: 0.9 })); this.shirt.name = 'Shirt'; this.scene.add(this.shirt);
+    }
     this.bend(); this.setLook(this.look); this.home(); this.resize();
   }
 
@@ -155,7 +161,7 @@ export class Viewer {
   }
 
   clear() {
-    for (const m of [this.head, this.fur]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
+    for (const m of [this.head, this.fur, this.shirt]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
     this.fur?.material.dispose(); this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
   }
   setLook(look) {
@@ -163,18 +169,41 @@ export class Viewer {
     if (!this.head) return;
     this.head.material = look === 'photo' ? this.skin : this[look];
     if (this.fur) this.fur.visible = look === 'photo';
+    if (this.shirt) { this.shirt.material = look === 'photo' ? new THREE.MeshStandardMaterial({ color: this.res.shirt.colour, roughness: 0.9 }) : this[look]; }
+  }
+  /** Colour every point by how far it is from the other face: green is the same, red is 6 mm or more apart. */
+  setDifference(far) {
+    const { pid } = this.res, c = new Float32Array(pid.length * 3), o = new THREE.Color();
+    pid.forEach((p, i) => { const d = far[p]; if (d >= 0) { const t = Math.min(1, d / 0.6); o.setHSL(0.38 * (1 - t), 0.62, 0.5 + 0.08 * t); } else o.set(0xc9d2ca); o.toArray(c, i * 3); });
+    this.head.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  }
+  /** A framed picture of the figure, as a PNG. */
+  portrait() {
+    const W = 1080, H = 1350, size = this.renderer.getSize(new THREE.Vector2()), ratio = this.renderer.getPixelRatio(), keep = [this.camera.aspect, this.camera.fov, this.camera.position.clone(), this.camera.quaternion.clone()];
+    const b = new THREE.Box3().setFromObject(this.head); if (this.shirt) b.expandByObject(this.shirt);
+    const mid = (b.min.y + b.max.y) / 2, tall = b.max.y - b.min.y;
+    this.renderer.setPixelRatio(1); this.renderer.setSize(W, H, false);
+    this.camera.aspect = W / H; this.camera.fov = 24; this.camera.position.set(16, mid + 3, tall * 2.95); this.camera.lookAt(0, mid + tall * 0.02, 0); this.camera.updateProjectionMatrix();
+    this.renderer.render(this.scene, this.camera);
+    const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = c.getContext('2d'), f = g.createRadialGradient(W * 0.5, H * 0.42, 80, W * 0.5, H * 0.5, H * 0.75);
+    f.addColorStop(0, '#f7ead2'); f.addColorStop(1, '#e3b98f'); g.fillStyle = f; g.fillRect(0, 0, W, H); g.drawImage(this.renderer.domElement, 0, 0);
+    [this.camera.aspect, this.camera.fov] = keep; this.camera.position.copy(keep[2]); this.camera.quaternion.copy(keep[3]); this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false);
+    return new Promise((ok) => c.toBlob(ok, 'image/png'));
   }
   async glb() {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     const g = this.head.geometry.clone(); g.deleteAttribute('hair');
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head';
-    m.scale.setScalar(0.01); // centimetres to metres
-    return new Blob([await new GLTFExporter().parseAsync(m, { binary: true })], { type: 'model/gltf-binary' });
+    const all = new THREE.Group(); all.add(m); if (this.shirt) all.add(this.shirt.clone());
+    all.scale.setScalar(0.01); // centimetres to metres
+    return new Blob([await new GLTFExporter().parseAsync(all, { binary: true })], { type: 'model/gltf-binary' });
   }
   /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
   printable(stand) {
     const parts = [this.solid.clone()];
-    if (stand) {
+    if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
+    else if (stand) {
       const { uv, base, pid, index } = this.res, P = this.solid.attributes.position.array, ring = new THREE.Box3(), p = new THREE.Vector3();
       const isBase = (i) => Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4;
       for (const i of index) if (isBase(i)) ring.expandByPoint(p.fromArray(P, pid[i] * 3));

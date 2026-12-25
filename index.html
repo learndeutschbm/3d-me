@@ -14,6 +14,39 @@
 <body>
   <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="again" hidden>Edit photos</button></div></header>
   <main>
+    <div id="mode" class="looks" role="tablist"><button role="tab" data-mode="capture" aria-selected="true">My 3D head</button><button role="tab" data-mode="pair" aria-selected="false">Two people</button></div>
+    <section id="pair" hidden>
+      <h2>Compare two faces, or imagine a child</h2>
+      <p>Add one front photo of each person. Same light and a relaxed face work best.</p>
+      <div id="people"></div>
+      <button class="btn main" id="pair-go" disabled>Compare and create</button>
+      <p class="note">Use photos of adults who agreed to it. Everything stays on this device.</p>
+    </section>
+    <section id="duo" hidden>
+      <div class="looks" role="tablist"><button role="tab" data-pair="compare" aria-selected="true">Compare</button><button role="tab" data-pair="child" aria-selected="false">Child</button></div>
+      <div id="page-compare">
+        <div class="heads"><div><canvas id="duo-a" aria-label="3D head of person 1"></canvas><b>Person 1</b></div><div><canvas id="duo-b" aria-label="3D head of person 2"></canvas><b>Person 2</b></div></div>
+        <p id="legend" hidden><span class="scale"></span>Green: same shape. Red: 6 mm apart or more.</p>
+        <div class="looks three"><button data-duo="photo" aria-pressed="true">Photo</button><button data-duo="clay" aria-pressed="false">Clay</button><button data-duo="heat" aria-pressed="false">Difference</button></div>
+        <p class="total"><b id="match"></b> alike in face shape</p>
+        <div id="parts"></div>
+        <p id="notes"></p>
+        <p class="note">This compares shape only, from one photo each. It cannot tell whether two photos show the same person or whether people are related.</p>
+      </div>
+      <div id="page-child" hidden>
+        <div class="heads one"><div><canvas id="kid" aria-label="3D figure of the imagined child"></canvas><p id="kid-wait">Mixing the two faces…</p></div></div>
+        <label class="row">Takes after<span class="ends"><small>1</small><input id="lean" type="range" min="0" max="1" step="0.02" value="0.5" aria-label="Takes after person 1 or person 2"><small>2</small></span></label>
+        <label class="row"><span>Age: <span id="age-is">5 years</span></span><input id="age" type="range" min="3" max="10" step="1" value="5"></label>
+        <div class="looks three" role="group" aria-label="Hair"><button data-hair="short" aria-pressed="true">Short hair</button><button data-hair="long" aria-pressed="false">Long hair</button><button data-hair="buns" aria-pressed="false">Two buns</button></div>
+        <button class="btn" id="another">Show another child</button>
+        <h3>Save</h3>
+        <button class="btn main" id="kid-png">Save picture (PNG)</button>
+        <button class="btn" id="kid-glb">3D model in colour (GLB)</button>
+        <div class="row"><label for="kid-size">Print height</label><span class="size"><input id="kid-size" type="number" inputmode="decimal" min="0.5" step="0.5" value="4"><select id="kid-unit" aria-label="Unit"><option value="25.4">inches</option><option value="10">cm</option></select></span></div>
+        <button class="btn" id="kid-stl">3D print file (STL)</button>
+        <p class="note">Just for fun: a cartoon mix of both faces. Real children cannot be predicted from photos.</p>
+      </div>
+    </section>
     <section id="capture">
       <ol id="slots" aria-label="Photos"></ol>
       <div id="guide"><img id="pose" alt=""></div>

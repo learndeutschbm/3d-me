@@ -1,5 +1,6 @@
 import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
+import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,9 +19,11 @@ const say = (text, ms) => {
   if (ms) hide = setTimeout(say, ms);
 };
 const screen = (name) => {
-  for (const s of ['capture', 'work', 'result']) $(s).hidden = s !== name;
-  $('again').hidden = name !== 'result';
-  $('install').hidden = installed() || name === 'result';
+  for (const s of ['capture', 'work', 'result', 'pair', 'duo']) $(s).hidden = s !== name;
+  $('mode').hidden = name !== 'capture' && name !== 'pair';
+  document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === name));
+  $('again').hidden = name !== 'result' && name !== 'duo';
+  $('install').hidden = installed() || name === 'result' || name === 'duo';
   scrollTo(0, 0);
 };
 
@@ -123,6 +126,18 @@ function check(slot, v) {
 
 const startWorker = () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 
+// One question to the worker at a time.
+let line = Promise.resolve();
+function ask(message, onStep) {
+  const run = () => new Promise((ok, bad) => {
+    worker ??= startWorker();
+    worker.onmessage = ({ data }) => data.step ? onStep?.(data.step) : data.error ? bad(new Error(data.error)) : ok(data.done);
+    worker.onerror = (e) => bad(new Error(e.message || 'worker failed'));
+    worker.postMessage(message);
+  });
+  const p = line.then(run); line = p.catch(() => {}); return p;
+}
+
 // ---- Building, with a running clock
 const secs = (ms) => (ms / 1000).toFixed(1);
 async function build() {
@@ -142,12 +157,7 @@ async function build() {
   try {
     const input = SLOTS.filter((s) => s.view).map((s) => ({ ...s.view, mesh: TRIANGLES }));
     const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag, image: t.image }));
-    worker ??= startWorker();
-    const res = await new Promise((ok, bad) => {
-      worker.onmessage = ({ data }) => data.step ? go(names.indexOf(data.step)) : data.error ? bad(new Error(data.error)) : ok(data.done);
-      worker.onerror = (e) => bad(new Error(e.message || 'worker failed'));
-      worker.postMessage([...input, ...extra]);
-    });
+    const res = await ask([...input, ...extra], (s) => go(names.indexOf(s)));
     const total = secs(performance.now() - t0);
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
@@ -194,11 +204,11 @@ function fit() {
 $('size').oninput = $('stand').onchange = fit;
 $('unit').onchange = () => { $('size').value = +(mm / $('unit').value).toFixed($('unit').value === '1' ? 0 : 1); $('size').step = $('unit').value === '1' ? 5 : 0.5; fit(); };
 
-async function save(kind) {
-  const btn = $(kind); btn.disabled = true;
+async function saveFile(btn, make, name) {
+  btn.disabled = true;
   try {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(await (kind === 'stl' ? viewer.stl(mm, $('stand').checked) : viewer.glb())); a.download = kind === 'stl' ? `3d-me-${Math.round(mm)}mm.stl` : '3d-me.glb'; a.click();
+    a.href = URL.createObjectURL(await make()); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   } catch (e) { console.error(e); say('The file could not be saved. Try again.', 6000); }
   btn.disabled = false;
@@ -221,17 +231,19 @@ for (const id of ['cam', 'gal']) $(id).onchange = (e) => { add(e.target.files[0]
 $('build').onclick = build;
 $('live').onclick = live;
 if (!cameraSupported()) { $('live').hidden = true; $('plain').hidden = false; }
-$('again').onclick = () => { say(''); screen('capture'); draw(); };
+$('again').onclick = () => { say(''); const two = !$('duo').hidden; screen(two ? 'pair' : 'capture'); if (!two) draw(); };
+document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { say(''); screen(b.dataset.mode); });
+const pair = setupPair({ say, screen, ask, readPhoto, thumb, save: saveFile });
 $('spin').onchange = (e) => { viewer.controls.autoRotate = e.target.checked; };
-$('glb').onclick = () => save('glb');
-$('stl').onclick = () => save('stl');
+$('glb').onclick = () => saveFile($('glb'), () => viewer.glb(), '3d-me.glb');
+$('stl').onclick = () => saveFile($('stl'), () => viewer.stl(mm, $('stand').checked), `3d-me-${Math.round(mm)}mm.stl`);
 document.querySelectorAll('[data-look]').forEach((b) => b.onclick = () => {
   viewer.setLook(b.dataset.look);
   document.querySelectorAll('[data-look]').forEach((o) => o.setAttribute('aria-pressed', o === b));
 });
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { e.preventDefault(); add(e.dataTransfer.files[0]); });
-if (location.hash === '#debug') window.app = { SLOTS, get viewer() { return viewer; } };
+addEventListener('drop', (e) => { e.preventDefault(); if (!$('capture').hidden) add(e.dataTransfer.files[0]); });
+if (location.hash === '#debug') window.app = { SLOTS, pair, get viewer() { return viewer; } };
 screen('capture'); draw();
 loadModels().catch(() => {}); // warm up; a failure is reported when a photo is added
 worker = startWorker();
