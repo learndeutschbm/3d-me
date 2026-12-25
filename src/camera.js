@@ -12,7 +12,7 @@ async function start(facing) {
   stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
   mode = stream.getVideoTracks()[0].getSettings().facingMode || facing;
   const v = $('video');
-  v.srcObject = stream; v.classList.toggle('mirror', mode !== 'environment');
+  v.srcObject = stream; v.classList.toggle('mirror', mode !== 'environment'); $('dots').classList.toggle('mirror', mode !== 'environment');
   await v.play();
 }
 
@@ -44,7 +44,7 @@ function judge(kind, otherYaw, f, light) {
 }
 
 /** Runs until closed. next() gives the photo still needed or null; take(canvas) returns a problem text or ''. */
-export async function openCamera({ next, take, skip }) {
+export async function openCamera({ next, take, skip, turns }) {
   $('cam-view').hidden = false; document.body.classList.add('live');
   tip('Starting the camera…');
   try { sound ??= new AudioContext(); } catch { /* no sound is fine */ }
@@ -53,8 +53,24 @@ export async function openCamera({ next, take, skip }) {
   running = true; since = 0; last = undefined;
   lock = await navigator.wakeLock?.request('screen').catch(() => {});
   const video = $('video'), small = document.createElement('canvas'), g = small.getContext('2d', { willReadFrequently: true });
-  let force = false, pause = 0, shown, intro = '';
+  let force = false, pause = 0, shown, intro = '', shown2 = 1; // shown2: height of the visible part, in camera pixels
   const grab = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)); c.width = video.videoWidth * k; c.height = video.videoHeight * k; c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height); return c; };
+  // Keep the steadiest reading for every few degrees of turn.
+  const collect = (f, lm, frame, kind) => {
+    const still = last ? Math.hypot(f.x - last.x, f.y - last.y) + Math.abs(f.yaw - last.yaw) / 200 : 1;
+    if (kind === 'front' || f.tall < 0.2 || still > 0.05 || Math.abs(f.yaw) < 8 || Math.abs(f.yaw) > 60) return;
+    const slot = Math.round(f.yaw / 8), old = turns.find((t) => t.slot === slot);
+    if (old && old.still <= still) return;
+    const diag = Math.hypot(video.videoWidth, video.videoHeight) * frame.height / shown2;
+    const lm3 = lm.map((p) => [p.x * frame.width, -p.y * frame.height, -p.z * frame.width]);
+    if (old) Object.assign(old, { lm: lm3, still, diag }); else turns.push({ slot, still, diag, lm: lm3 });
+  };
+  const dots = (lm, frame, box) => {
+    const c = $('dots'), r = Math.min(2, devicePixelRatio); c.width = box.width * r; c.height = box.height * r;
+    const d = c.getContext('2d');
+    if (lm) { d.fillStyle = '#ffffffd0'; for (const p of lm) d.fillRect(p.x * c.width - r * 0.8, p.y * c.height - r * 0.8, r * 1.6, r * 1.6); }
+    $('count').textContent = lm ? `${lm.length} points · ${1 + turns.length} angle${turns.length ? 's' : ''}` : '';
+  };
   $('shutter').onclick = () => { force = true; };
   $('cam-close').onclick = close;
   $('cam-flip').onclick = () => { since = 0; start(mode === 'environment' ? 'user' : 'environment').catch(() => tip('This phone has no other camera.')); };
@@ -78,7 +94,7 @@ export async function openCamera({ next, take, skip }) {
     // Only judge the part of the picture that the screen shows.
     const vw = video.videoWidth, vh = video.videoHeight, box = video.getBoundingClientRect(), k = Math.max(box.width / vw, box.height / vh);
     const sw = box.width / k, sh = box.height / k, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
-    small.height = 420; small.width = Math.round(420 * sw / sh);
+    shown2 = sh; small.height = 420; small.width = Math.round(420 * sw / sh);
     g.drawImage(video, sx, sy, sw, sh, 0, 0, small.width, small.height);
     const px = g.getImageData(0, 0, small.width, small.height).data;
     let light = 0, n = 0;
@@ -87,6 +103,7 @@ export async function openCamera({ next, take, skip }) {
 
     let wrong, spot;
     if (want.kind === 'back') {
+      dots(null, small, box);
       const hair = await quickHair(small);
       spot = hair && { x: hair.x, y: hair.y, yaw: 0 };
       wrong = light < 45 ? 'Too dark. Find more light.' : !hair ? 'Point the camera at the back of the head.' : hair.tall < 0.22 ? 'Come closer.' : hair.tall > 0.75 || hair.edge ? 'Step back a little.' : Math.abs(hair.x - 0.5) > 0.16 ? 'Move the head to the middle.' : '';
@@ -96,6 +113,8 @@ export async function openCamera({ next, take, skip }) {
         const xs = lm.map((p) => p.x), ys = lm.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
         spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, tall: y1 - y0, top: y0 - (y1 - y0) * 0.3, yaw: yawOf(lm.map((p) => ({ x: p.x * small.width, y: p.y * small.height, z: p.z * small.width }))) };
       }
+      if (spot && lm) collect(spot, lm, small, want.kind);
+      dots(lm, small, box);
       wrong = judge(want.kind, want.otherYaw, spot, light);
     }
     if (!running) break;

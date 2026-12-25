@@ -8,6 +8,6 @@ onmessage = async ({ data }) => {
       tpl = parseTemplate(await r.arrayBuffer());
     }
     const res = reconstruct(tpl, data, (step) => postMessage({ step }));
-    postMessage({ done: res });
+    postMessage({ done: res }, [res.texture.data.buffer, res.relief.buffer, res.skinArea.buffer, res.pos.buffer]);
   } catch (e) { postMessage({ error: String(e.stack || e) }); }
 };

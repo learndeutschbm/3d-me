@@ -1,6 +1,6 @@
 import { analyse, loadModels } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
-import { Viewer } from './viewer.js';
+import { Viewer, DEPTHS } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
 const SLOTS = [
@@ -10,7 +10,7 @@ const SLOTS = [
   { kind: 'back', name: 'Back', title: 'Back of the head', short: 'Photo 4 of 4: back', intro: 'Hand the phone to someone behind you.', hint: 'Ask someone to take it from straight behind you, at head height.', pose: 'back' },
 ];
 const STEPS = { photos: 'Reading the photos', fit: 'Matching the angles', shape: 'Shaping the head', hair: 'Measuring the hair', paint: 'Blending the photos' };
-let now = 0, viewer, worker, hide, busy = false;
+let turns = [], now = 0, viewer, worker, hide, busy = false;
 
 const say = (text, ms) => {
   clearTimeout(hide);
@@ -63,10 +63,11 @@ function thumb(photo, v, size) {
 }
 
 // Checks one photo and stores it. Returns what is wrong with it, or ''.
-async function accept(slot, photo) {
+async function accept(slot, photo, live) {
   const v = await analyse(photo, slot.kind === 'back'), problem = check(slot, v);
   if (problem) return problem;
-  slot.view = { ...v, kind: slot.kind }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
+  if (slot.kind === 'front' && slot.view) turns.length = 0; // a new front photo may be another person
+  slot.view = { ...v, kind: slot.kind, live: !!live }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
   return '';
 }
 
@@ -77,9 +78,11 @@ async function live() {
   const skipped = new Set(), redo = only;
   const pick = () => redo ? only : SLOTS.find((s) => !s.view && !skipped.has(s));
   try {
+    if (!redo) turns = turns.filter(() => SLOTS.some((s) => s.view));
     await openCamera({
+      turns,
       next: () => { const s = pick(); if (!s) return null; const o = s.kind === 'side' && SLOTS.find((x) => x.kind === 'side' && x !== s && x.view); s.otherYaw = o ? o.view.yaw : 0; s.first = true; return s; },
-      take: async (photo) => { const s = pick(), wrong = await accept(s, photo).catch((e) => { console.error(e); return 'That did not work. Try again.'; }); if (!wrong) only = null; return wrong; },
+      take: async (photo) => { const s = pick(), wrong = await accept(s, photo, true).catch((e) => { console.error(e); return 'That did not work. Try again.'; }); if (!wrong) only = null; return wrong; },
       skip: () => { if (redo) only = null; else skipped.add(pick()); },
     });
   } catch (e) {
@@ -138,17 +141,19 @@ async function build() {
   const timer = setInterval(() => { $('clock').textContent = secs(performance.now() - t0); }, 100);
   try {
     const input = SLOTS.filter((s) => s.view).map((s) => s.view);
+    const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag }));
     worker ??= startWorker();
     const res = await new Promise((ok, bad) => {
       worker.onmessage = ({ data }) => data.step ? go(names.indexOf(data.step)) : data.error ? bad(new Error(data.error)) : ok(data.done);
       worker.onerror = (e) => bad(new Error(e.message || 'worker failed'));
-      worker.postMessage(input);
+      worker.postMessage([...input, ...extra]);
     });
     const total = secs(performance.now() - t0);
     go(names.length); screen('result');
     viewer ??= new Viewer($('three'));
+    reset('depth'); reset('tone');
     viewer.show(res);
-    $('built').textContent = `Built in ${total} s from ${input.length} photo${input.length > 1 ? 's' : ''}`;
+    $('built').textContent = `Built in ${total} s · ${res.points.toLocaleString('en')} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (input.length < 3) say('Add photos of both sides for a truer shape and hair.', 6000);
   } catch (e) {
@@ -156,6 +161,24 @@ async function build() {
     screen('capture'); say('The head could not be built. Try again, or use different photos.', 8000);
   } finally { clearInterval(timer); busy = false; }
 }
+
+// ---- Sliders
+$('panel').querySelector('[data-page=depth]').append(...Object.entries(DEPTHS).map(([k, d]) => {
+  const l = document.createElement('label'), i = document.createElement('input');
+  l.className = 'row'; Object.assign(i, { type: 'range', min: -1, max: 1, step: 0.02, value: 0 }); i.dataset.depth = k;
+  l.append(d.name, i); return l;
+}), Object.assign(document.createElement('button'), { className: 'reset', textContent: 'Reset depth' }));
+$('panel').querySelector('[data-page=depth] .reset').dataset.reset = 'depth';
+let due = {};
+const soon = (what) => { due[what] ??= requestAnimationFrame(() => { due[what] = undefined; viewer?.[what](); }); };
+document.querySelectorAll('[data-depth]').forEach((i) => i.oninput = () => { viewer.depth[i.dataset.depth] = +i.value; soon('bend'); });
+document.querySelectorAll('[data-tone]').forEach((i) => i.oninput = () => { viewer.tone[i.dataset.tone] = +i.value; soon('paint'); });
+function reset(kind) { document.querySelectorAll(`[data-${kind}]`).forEach((i) => { i.value = 0; if (viewer) viewer[kind][i.dataset[kind]] = 0; }); }
+document.querySelectorAll('[data-reset]').forEach((b) => b.onclick = () => { reset(b.dataset.reset); soon(b.dataset.reset === 'depth' ? 'bend' : 'paint'); });
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('[data-tab]').forEach((o) => o.setAttribute('aria-selected', o === b));
+  document.querySelectorAll('[data-page]').forEach((p) => { p.hidden = p.dataset.page !== b.dataset.tab; });
+});
 
 async function save(kind) {
   const btn = $(kind); btn.disabled = true;

@@ -1,7 +1,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const SHELLS = 14;
+const SHELLS = 16;
+
+// Depth sliders: where each one works (centre and reach on the template head, in cm) and which way it pushes.
+const bump = (cx, cy, cz, rx, ry, rz) => (x, y, z) => Math.exp(-(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 + ((z - cz) / rz) ** 2));
+const pair = (cx, ...r) => (x, y, z) => bump(cx, ...r)(Math.abs(x), y, z);
+export const DEPTHS = {
+  face: { name: 'Whole face', at: (x, y, z) => Math.max(0, z - 4) / 8 * (y > -9 ? 1 : 0), reach: 2.2 },
+  nose: { name: 'Nose', at: bump(0, 0.6, 12.6, 1.9, 2.8, 2.6), reach: 1.4 },
+  brow: { name: 'Brow', at: bump(0, 5.6, 10.6, 5.5, 1.5, 3), reach: 0.8 },
+  eyes: { name: 'Eyes', at: pair(3.1, 3.4, 9.2, 1.7, 1.3, 2), reach: 0.7 },
+  cheeks: { name: 'Cheeks', at: pair(4.6, -0.8, 8.2, 2.4, 2.6, 3), reach: 1.2 },
+  lips: { name: 'Lips', at: bump(0, -3.4, 11.2, 2.7, 1.2, 2.4), reach: 0.8 },
+  chin: { name: 'Chin', at: bump(0, -7.3, 10, 2.8, 1.8, 3), reach: 1.5 },
+};
 
 export class Viewer {
   constructor(canvas) {
@@ -11,12 +24,13 @@ export class Viewer {
     this.camera = new THREE.PerspectiveCamera(24, 1, 1, 400);
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enableDamping: true, enablePan: false, minDistance: 35, maxDistance: 130, autoRotateSpeed: 2.6 });
-    this.key = new THREE.DirectionalLight(0xffffff, 1.1); this.key.position.set(-12, 18, 40);
-    this.camera.add(this.key); // light follows the viewer, so no side is ever black
-    this.scene.add(this.camera, new THREE.HemisphereLight(0xffffff, 0xc9c2b8, 2.3));
+    const key = new THREE.DirectionalLight(0xfff6ec, 1.35), rim = new THREE.DirectionalLight(0xdfeaff, 0.5);
+    key.position.set(-16, 20, 38); rim.position.set(30, 14, -10);
+    this.camera.add(key, rim); // the light follows the viewer, so no side is ever black
+    this.scene.add(this.camera, new THREE.HemisphereLight(0xffffff, 0xcdbfb2, 2.25));
     this.clay = new THREE.MeshStandardMaterial({ color: 0xd98a66, roughness: 0.85 });
     this.wire = new THREE.MeshBasicMaterial({ color: 0x1f3a34, wireframe: true });
-    this.look = 'photo';
+    this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, hair: 0 };
     this.home();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.renderer.setAnimationLoop(() => { if (canvas.offsetParent) { this.controls.update(); this.renderer.render(this.scene, this.camera); } });
@@ -30,47 +44,72 @@ export class Viewer {
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half * Math.max(1, 0.86 * h / w)));
     this.camera.updateProjectionMatrix();
   }
-  home() { const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox), y = b ? (b.min.y + b.max.y) / 2 : 0.6;
-    this.camera.position.set(0, y + 1.5, b ? 80 * Math.max(1, (b.max.x - b.min.x) / 21) : 80); this.controls.target.set(0, y, 0); }
+  home() {
+    const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox), y = b ? (b.min.y + b.max.y) / 2 : 0.6;
+    this.camera.position.set(0, y + 1.5, b ? 80 * Math.max(1, (b.max.x - b.min.x) / 21) : 80); this.controls.target.set(0, y, 0);
+  }
 
-  show({ pos, hair, texture, length, index, pid, uv, tris, skinTris, base }) {
+  show(res) {
     this.clear();
-    const flat = new THREE.BufferGeometry(); // shared points: smooth across seams, sealed for printing
+    const { pos, hair, texture, length, index, pid, uv, tris, skinTris, rest, relief, skinArea } = res;
+    this.res = res; this.start = pos.slice();
+    const flat = this.solid = new THREE.BufferGeometry(); // shared points: smooth across seams, sealed for printing
     flat.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    flat.setIndex(new THREE.BufferAttribute(skinTris, 1)); flat.computeVertexNormals(); // shade without the base
-    flat.setIndex(new THREE.BufferAttribute(tris, 1)); this.solid = flat;
-    const n = pid.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), F = new Float32Array(n), nor = flat.attributes.normal.array;
-    for (let i = 0; i < n; i++) { F[i] = hair[pid[i]]; for (let k = 0; k < 3; k++) { P[i * 3 + k] = pos[pid[i] * 3 + k]; N[i * 3 + k] = nor[pid[i] * 3 + k]; } }
-    for (let i = 0; i < n; i++) if (Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4) N.set([0, -1, 0], i * 3);
+    this.shade = new THREE.BufferAttribute(skinTris, 1); this.sealed = new THREE.BufferAttribute(tris, 1);
+    // How strongly every slider moves every point.
+    this.pull = Object.fromEntries(Object.entries(DEPTHS).map(([k, d]) => {
+      const f = new Float32Array(hair.length);
+      for (let i = 0; i < f.length; i++) { const z = rest[i * 3 + 2]; if (z > 2) f[i] = d.at(rest[i * 3], rest[i * 3 + 1], z) * d.reach; }
+      return [k, f];
+    }));
+    const n = pid.length, F = new Float32Array(n);
+    for (let i = 0; i < n; i++) F[i] = hair[pid[i]];
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(index, 1));
-    const c = Object.assign(document.createElement('canvas'), { width: texture.width, height: texture.height });
-    c.getContext('2d').putImageData(new ImageData(texture.data, texture.width, texture.height), 0, 0);
+    for (const k of ['position', 'normal']) geo.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(index, 1));
+    geo.setAttribute('hair', new THREE.BufferAttribute(F, 1));
+
+    const c = this.paper = Object.assign(document.createElement('canvas'), { width: texture.width, height: texture.height });
     this.map = new THREE.CanvasTexture(c);
     this.map.colorSpace = THREE.SRGBColorSpace; this.map.flipY = false; this.map.anisotropy = 4;
-    this.skin = new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.82 });
+    this.paint();
+    const grey = new Uint8Array(relief.length * 4);
+    for (let i = 0; i < relief.length; i++) grey[i * 4] = grey[i * 4 + 1] = grey[i * 4 + 2] = relief[i];
+    this.fine = new THREE.DataTexture(grey, texture.width, texture.height);
+    Object.assign(this.fine, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, needsUpdate: true });
+    this.skin = new THREE.MeshStandardMaterial({ map: this.map, bumpMap: this.fine, bumpScale: 2.2, roughness: 0.66 });
     this.head = new THREE.Mesh(geo, this.skin); this.head.name = 'Head';
 
-    // Hair strands: thin copies of the hair surface, each showing only the tips that reach that far.
+    // Hair strands: thin copies of the hair surface, each a bit further along the way the hair is combed.
     const idx = [];
     for (let i = 0; i < index.length; i += 3) if (F[index[i]] + F[index[i + 1]] + F[index[i + 2]] > 0.9) idx.push(index[i], index[i + 1], index[i + 2]);
     this.fur = null;
     if (idx.length) {
-      const fg = geo.clone(); fg.setIndex(idx); fg.setAttribute('hair', new THREE.BufferAttribute(F, 1));
-      const mat = new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 });
+      const fg = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'uv', 'hair']) fg.setAttribute(k, geo.attributes[k]);
+      fg.setIndex(idx);
+      const mat = new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.8 });
       mat.onBeforeCompile = (s) => {
         s.uniforms.len = { value: length };
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float hair; uniform float len; varying float vL; varying float vH;')
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float hair; uniform float len; varying float vL; varying float vH; varying vec3 vComb;')
           .replace('#include <begin_vertex>', `#include <begin_vertex>
             vL = (float(gl_InstanceID) + 1.0) / ${SHELLS}.0; vH = hair;
-            transformed += (normal + vec3(0.0, -0.55, 0.0) * vL) * len * vL * hair;`);
-        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vL; varying float vH; float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }')
+            vec3 out0 = normalize(position - vec3(0.0, 9.0, -3.5));                  // away from the crown
+            vec3 comb = normalize(out0 * 0.7 + vec3(0.0, -1.0, 0.0) + 0.001);
+            comb = normalize(comb - normal * dot(comb, normal) + 1e-4);
+            vComb = normalize(normalMatrix * comb);
+            transformed += (normal * (0.8 * vL) + comb * (1.7 * vL * vL)) * len * hair;`);
+        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vL; varying float vH; varying vec3 vComb; float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }\nfloat soft(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }')
           .replace('#include <map_fragment>', `#include <map_fragment>
-            vec2 g = vMapUv * vec2(${(texture.width * 0.488).toFixed(1)}, 500.0), c = floor(g); float r = h21(c);
+            vec2 g = vMapUv * vec2(${(texture.width * 0.44).toFixed(1)}, 450.0), c = floor(g); float r = h21(c), tuft = 0.65 * soft(g / vec2(5.0, 16.0)) + 0.35 * soft(g / vec2(2.0, 9.0) + 31.0);
             vec2 o = fract(g) - 0.5 - (vec2(h21(c + 7.1), h21(c + 3.7)) - 0.5) * 0.5;
-            if (vL > r * smoothstep(0.25, 0.8, vH) || length(o) > 0.5 * (1.1 - vL)) discard;
-            diffuseColor.rgb *= mix(0.72, 1.18, vL) * (0.82 + 0.36 * h21(c + 1.3));`);
+            if (vL > (0.25 + 0.75 * r) * smoothstep(0.2, 0.85, vH) || length(o) > 0.56 * (1.12 - vL)) discard;
+            diffuseColor.rgb *= mix(0.55, 1.3, vL) * (0.75 + 0.5 * h21(c + 1.3)) * (0.88 + 0.24 * tuft);`)
+          .replace('#include <opaque_fragment>', `
+            vec3 H = normalize(normalize(vec3(-0.35, 0.45, 0.82)) + normalize(vViewPosition));
+            float th = dot(normalize(vComb) , H) + (tuft - 0.5) * 0.28;
+            float shine = pow(max(0.0, 1.0 - th * th), 26.0) * smoothstep(-0.1, 0.5, dot(normal, H));
+            outgoingLight += (diffuseColor.rgb * 1.5 + 0.035) * shine * (0.35 + 0.9 * h21(c + 5.5)) * vL;
+            #include <opaque_fragment>`);
       };
       this.fur = new THREE.InstancedMesh(fg, mat, SHELLS);
       const I = new THREE.Matrix4(); for (let i = 0; i < SHELLS; i++) this.fur.setMatrixAt(i, I);
@@ -78,11 +117,42 @@ export class Viewer {
       this.scene.add(this.fur);
     }
     this.scene.add(this.head);
-    this.setLook(this.look); this.home(); this.resize();
+    this.bend(); this.setLook(this.look); this.home(); this.resize();
   }
+
+  /** Move the surface to where the depth sliders say. Values run from -1 to 1. */
+  bend() {
+    if (!this.res) return;
+    const { pid, uv, base, skinTris } = this.res, pos = this.solid.attributes.position.array;
+    pos.set(this.start);
+    for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; for (let i = 0; i < f.length; i++) pos[i * 3 + 2] += f[i] * v; }
+    this.solid.setIndex(this.shade); this.solid.computeVertexNormals(); this.solid.setIndex(this.sealed); // shade without the flat base
+    const nor = this.solid.attributes.normal.array, g = this.head.geometry, P = g.attributes.position.array, N = g.attributes.normal.array;
+    for (let i = 0; i < pid.length; i++) {
+      const j = pid[i] * 3;
+      for (let k = 0; k < 3; k++) { P[i * 3 + k] = pos[j + k]; N[i * 3 + k] = nor[j + k]; }
+      if (Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4) { N[i * 3] = 0; N[i * 3 + 1] = -1; N[i * 3 + 2] = 0; }
+    }
+    this.solid.attributes.position.needsUpdate = g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
+    g.computeBoundingSphere();
+  }
+
+  /** Colour sliders: brightness and warmth of the skin, brightness of the hair. Values run from -1 to 1. */
+  paint() {
+    const { texture: t, skinArea } = this.res, { light, warm, hair } = this.tone, d = t.data, o = new Uint8ClampedArray(d);
+    if (light || warm || hair) {
+      const table = (v, lift, tint) => 255 * Math.min(1, Math.max(0, (v / 255) ** (2 ** (-lift * 0.85)) * (1 + tint)));
+      const make = (lift, w) => [w * 0.13, w * 0.02, -w * 0.17].map((k) => Float32Array.from({ length: 256 }, (_, v) => table(v, lift, k)));
+      const S = make(light, warm), H = make(hair, 0);
+      for (let i = 0, p = 0; p < skinArea.length; i += 4, p++) { const a = skinArea[p] / 255; for (let k = 0; k < 3; k++) { const v = d[i + k]; o[i + k] = S[k][v] * a + H[k][v] * (1 - a); } }
+    }
+    this.paper.getContext('2d').putImageData(new ImageData(o, t.width, t.height), 0, 0);
+    this.map.needsUpdate = true;
+  }
+
   clear() {
     for (const m of [this.head, this.fur]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
-    this.fur?.material.dispose(); this.skin?.dispose(); this.map?.dispose(); this.solid?.dispose();
+    this.fur?.material.dispose(); this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
   }
   setLook(look) {
     this.look = look;
@@ -92,7 +162,8 @@ export class Viewer {
   }
   async glb() {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
-    const m = new THREE.Mesh(this.head.geometry, this.skin); m.name = 'Head';
+    const g = this.head.geometry.clone(); g.deleteAttribute('hair');
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head';
     m.scale.setScalar(0.01); // centimetres to metres
     return new Blob([await new GLTFExporter().parseAsync(m, { binary: true })], { type: 'model/gltf-binary' });
   }
