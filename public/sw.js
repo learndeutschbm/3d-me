@@ -1,5 +1,5 @@
 // Keeps the app usable offline. Photos are never stored here.
-const CACHE = '3d-me-v6';
+const CACHE = '3d-me-v7';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

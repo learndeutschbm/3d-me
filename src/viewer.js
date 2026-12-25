@@ -25,7 +25,7 @@ export class Viewer {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(24, 1, 1, 400);
     this.controls = new OrbitControls(this.camera, canvas);
-    Object.assign(this.controls, { enableDamping: true, enablePan: false, minDistance: 35, maxDistance: 130, autoRotateSpeed: 2.6 });
+    Object.assign(this.controls, { enableDamping: true, enablePan: false, minDistance: 26, maxDistance: 130, autoRotateSpeed: 2.6 });
     const key = new THREE.DirectionalLight(0xfff6ec, 1.35), rim = new THREE.DirectionalLight(0xdfeaff, 0.5);
     key.position.set(-16, 20, 38); rim.position.set(30, 14, -10);
     this.camera.add(key, rim); // the light follows the viewer, so no side is ever black
@@ -43,13 +43,13 @@ export class Viewer {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    const half = Math.tan(THREE.MathUtils.degToRad(12));
+    const half = Math.tan(THREE.MathUtils.degToRad(16));
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half * Math.max(1, (this.tight ? 0.62 : 0.86) * h / w)));
     this.camera.updateProjectionMatrix();
   }
   home() {
     const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox), y = b ? (b.min.y + b.max.y) / 2 : 0.6;
-    this.camera.position.set(0, y + 1.5, b ? 80 * Math.max(1, (b.max.x - b.min.x) / 21) : 80); this.controls.target.set(0, y, 0);
+    this.camera.position.set(0, y + 1.5, b ? 60 * Math.max(1, (b.max.x - b.min.x) / 21, (b.max.y - b.min.y) / 30) : 60); this.controls.target.set(0, y, 0);
   }
 
   show(res) {
@@ -80,7 +80,7 @@ export class Viewer {
     for (let i = 0; i < relief.length; i++) grey[i * 4] = grey[i * 4 + 1] = grey[i * 4 + 2] = relief[i];
     this.fine = new THREE.DataTexture(grey, texture.width, texture.height);
     Object.assign(this.fine, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, needsUpdate: true });
-    this.skin = new THREE.MeshStandardMaterial({ map: this.map, bumpMap: this.fine, bumpScale: 2.2, roughness: 0.66 });
+    this.skin = new THREE.MeshPhysicalMaterial({ map: this.map, bumpMap: this.fine, bumpScale: 2.2, roughness: 0.66, specularIntensity: 0.45 });
     this.head = new THREE.Mesh(geo, this.skin); this.head.name = 'Head';
 
     // Hair strands: thin copies of the hair surface, each a bit further along the way the hair is combed.
@@ -90,14 +90,16 @@ export class Viewer {
     if (idx.length) {
       const fg = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'uv', 'hair']) fg.setAttribute(k, geo.attributes[k]);
       fg.setIndex(idx);
-      const mat = new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.8 });
+      const mat = new THREE.MeshPhysicalMaterial({ map: this.map, roughness: 0.8, specularIntensity: 0.4 });
       mat.onBeforeCompile = (s) => {
-        s.uniforms.len = { value: length };
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float hair; uniform float len; varying float vL; varying float vH; varying vec3 vComb;')
+        s.uniforms.len = { value: length }; s.uniforms.curl = { value: res.curl || 0 };
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float hair; uniform float len; uniform float curl; varying float vL; varying float vH; varying vec3 vComb;')
           .replace('#include <begin_vertex>', `#include <begin_vertex>
             vL = (float(gl_InstanceID) + 1.0) / ${SHELLS}.0; vH = hair;
             vec3 out0 = normalize(position - vec3(0.0, 9.0, -3.5));                  // away from the crown
             vec3 comb = normalize(out0 * 0.7 + vec3(0.0, -1.0, 0.0) + 0.001);
+            vec3 q = position * 1.35; // curls: every lock turns its own way
+            comb = normalize(comb * (1.0 - 0.55 * curl) + curl * 1.5 * vec3(sin(q.y + 2.0 * sin(q.z)), sin(q.x * 1.1 + 1.7 * sin(q.y)) + 0.5, sin(q.x + 2.0 * sin(q.y * 0.9))));
             comb = normalize(comb - normal * dot(comb, normal) + 1e-4);
             vComb = normalize(normalMatrix * comb);
             transformed += (normal * (0.8 * vL) + comb * (1.7 * vL * vL)) * len * hair;`);
@@ -119,6 +121,13 @@ export class Viewer {
       this.fur.frustumCulled = false;
       this.scene.add(this.fur);
     }
+    this.locks = null;
+    if (res.strands) {
+      const g = new THREE.BufferGeometry(), s = res.strands;
+      g.setAttribute('position', new THREE.BufferAttribute(s.pos.slice(), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(s.col.length), 3)); g.setIndex(new THREE.BufferAttribute(s.line, 1));
+      this.locks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true })); this.locks.frustumCulled = false; this.scene.add(this.locks);
+      this.tint();
+    }
     this.scene.add(this.head);
     this.shirt = null;
     if (res.shirt) {
@@ -128,12 +137,21 @@ export class Viewer {
     this.bend(); this.setLook(this.look); this.home(); this.resize();
   }
 
+  /** Colour of the loose strands, following the hair slider. */
+  tint() {
+    if (!this.locks) return;
+    const a = this.locks.geometry.attributes.color, c = this.res.strands.col, e = 2 ** ((0.5 - this.tone.hair) * 0.85);
+    for (let i = 0; i < c.length; i++) a.array[i] = c[i] ** (e * 2.2);
+    a.needsUpdate = true;
+  }
+
   /** Move the surface to where the depth sliders say. Values run from -1 to 1. */
   bend() {
     if (!this.res) return;
     const { pid, uv, base, skinTris } = this.res, pos = this.solid.attributes.position.array;
     pos.set(this.start);
     for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; const [x, y, z] = DEPTHS[k].way || [0, 0, 1]; for (let i = 0; i < f.length; i++) if (f[i]) { const m = f[i] * v; pos[i * 3] += x * m; pos[i * 3 + 1] += y * m; pos[i * 3 + 2] += z * m; } }
+    if (this.locks) { const s = this.res.strands, o = this.locks.geometry.attributes.position; for (let i = 0; i < s.root.length; i++) { const j = s.root[i] * 3; for (let k = 0; k < 3; k++) o.array[i * 3 + k] = s.pos[i * 3 + k] + pos[j + k] - this.start[j + k]; } o.needsUpdate = true; }
     this.solid.setIndex(this.shade); this.solid.computeVertexNormals(); this.solid.setIndex(this.sealed); // shade without the flat base
     const nor = this.solid.attributes.normal.array, g = this.head.geometry, P = g.attributes.position.array, N = g.attributes.normal.array;
     for (let i = 0; i < pid.length; i++) {
@@ -148,7 +166,7 @@ export class Viewer {
   /** Colour sliders: brightness and warmth of the skin, brightness of the hair. Values run from -1 to 1. */
   paint() {
     const { texture: t, skinArea, eyes: lift } = this.res, d = t.data, o = new Uint8ClampedArray(d);
-    const light = this.tone.light, warm = this.tone.warm - 0.07, hair = this.tone.hair - 0.4, open = 0.6 + 0.4 * this.tone.eyes; // the middle of each slider
+    const light = this.tone.light, warm = this.tone.warm - 0.07, hair = this.tone.hair - 0.5, open = 0.6 + 0.4 * this.tone.eyes; // the middle of each slider
     const clear = Float32Array.from({ length: 256 }, (_, v) => Math.exp(v / 280 * Math.max(0, open)));
     {
       const table = (v, lift, tint) => 255 * Math.min(1, Math.max(0, (v / 255) ** (2 ** (-lift * 0.85)) * (1 + tint)));
@@ -157,18 +175,18 @@ export class Viewer {
       for (let i = 0, p = 0; p < skinArea.length; i += 4, p++) { const a = skinArea[p] / 255; for (let k = 0; k < 3; k++) { const e = lift[p * 3 + k], v = e ? Math.min(255, d[i + k] * clear[e]) | 0 : d[i + k]; o[i + k] = S[k][v] * a + H[k][v] * (1 - a); } }
     }
     this.paper.getContext('2d').putImageData(new ImageData(o, t.width, t.height), 0, 0);
-    this.map.needsUpdate = true;
+    this.map.needsUpdate = true; this.tint();
   }
 
   clear() {
-    for (const m of [this.head, this.fur, this.shirt]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
-    this.fur?.material.dispose(); this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
+    for (const m of [this.head, this.fur, this.locks, this.shirt]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
+    this.fur?.material.dispose(); this.locks?.material.dispose(); this.locks = null; this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
   }
   setLook(look) {
     this.look = look;
     if (!this.head) return;
     this.head.material = look === 'photo' ? this.skin : this[look];
-    if (this.fur) this.fur.visible = look === 'photo';
+    if (this.fur) this.fur.visible = look === 'photo'; if (this.locks) this.locks.visible = look === 'photo';
     if (this.shirt) { this.shirt.material = look === 'photo' ? new THREE.MeshStandardMaterial({ color: this.res.shirt.colour, roughness: 0.9 }) : this[look]; }
   }
   /** Colour every point by how far it is from the other face: green is the same, red is 6 mm or more apart. */
