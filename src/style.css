@@ -1,4 +1,4 @@
-:root { --bg: #e4e9e2; --ink: #1f3a34; --soft: #52685f; --line: #b7c4ba; --clay: #a8502c; --panel: #f3f6f1; --field: #fff; --float: var(--float); --bad: #9c2f1f; --pill: #1f3a34; color-scheme: light; }
+:root { --bg: #e4e9e2; --ink: #1f3a34; --soft: #52685f; --line: #b7c4ba; --clay: #a8502c; --panel: #f3f6f1; --field: #fff; --float: #f3f6f1eb; --bad: #9c2f1f; --pill: #1f3a34; color-scheme: light; }
 :root[data-theme=dark] { --bg: #14211e; --ink: #e6eee8; --soft: #a9bcb2; --line: #3f544c; --clay: #b95c36; --panel: #1e2e2a; --field: #14211e; --float: #1e2e2ad9; --bad: #f09a86; --pill: #35524a; color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -45,7 +45,7 @@ details ol { margin: 0; padding-left: 22px; } details li { margin-bottom: 8px; }
 #steps time { margin-left: auto; font-variant-numeric: tabular-nums; }
 @keyframes turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { #steps li.on::before { animation: none; } }
-#built { position: absolute; left: 0; right: 0; bottom: 10px; margin: 0; text-align: center; font-size: .9rem; color: var(--soft); pointer-events: none; }
+#built:empty { display: none; } #built { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; bottom: 10px; margin: 0; padding: 4px 12px; border-radius: 99px; background: var(--float); text-align: center; font-size: .9rem; color: var(--soft); pointer-events: none; }
 dialog { border: 0; border-radius: 18px; padding: 24px; max-width: min(360px, calc(100vw - 40px)); color: var(--ink); background: var(--panel); }
 dialog::backdrop { background: #1f3a3488; } dialog h2 { font-size: 1.4rem; } dialog .btn { width: 100%; }
 #result { flex: 1; min-height: 0; display: flex; flex-direction: column; }

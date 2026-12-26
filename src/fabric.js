@@ -22,7 +22,11 @@ export function sheet(f, o) {
     const [X, Y, W, H] = TILES[name], im = g.createImageData(W, H), good = new Uint8Array(W * H); let n = 0;
     for (let j = 0; j < H; j++) { const line = at(mix(range[2], range[3], (j + 0.5) / H)); if (!line) continue; for (let i = 0; i < W; i++) { const q = line(mix(range[0], range[1], (i + 0.5) / W)); if (!q || !safe(q[0], q[1])) continue; const col = pick(q[0], q[1]); if (o.mirror ? o.mirror(q[0], q[1], col) : cloth && bare(col, cloth, name === 'top' && q[1] < l.s + 6 * px ? 30 : 17)) continue; if (outside(q[0], q[1], col, cloth)) continue; const z = j * W + i; im.data.set(col, z * 4); good[z] = 1; n++; } }
     if (n < W * H * 0.04) return false;
-    if (o.mirror) { // hair in front and what lies below the photo: the pattern goes on, mirrored to the side and repeated downwards
+    if (o.mirror && o.quiet) { // mostly one colour: what cannot be seen is plain cloth, not a made-up pattern
+      const thin = good.slice(), R = 7; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (!good[j * W + i]) for (const [a, b] of [[R, 0], [-R, 0], [0, R], [0, -R], [5, 5], [-5, 5], [5, -5], [-5, -5]]) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H) thin[y * W + x] = 0; } good.set(thin);
+      for (let j = 0; j < H; j += 6) for (let i = 0; i < W; i += 6) { let near = false; for (let b = -36; b <= 36 && !near; b += 12) for (let a = -36; a <= 36; a += 12) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H && good[y * W + x] === 1) { near = true; break; } } if (!near) { good[j * W + i] = 1; im.data.set(o.top, (j * W + i) * 4); good[j * W + i] = 2; } }
+      for (let z = 0; z < W * H; z++) if (good[z]) good[z] = 1;
+    } else if (o.mirror) { // hair in front and what lies below the photo: the pattern goes on, mirrored to the side and repeated downwards
       const thin = good.slice(), R = 6; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (!good[j * W + i]) for (const [a, b] of [[R, 0], [-R, 0], [0, R], [0, -R], [4, 4], [-4, 4], [4, -4], [-4, -4]]) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H) thin[y * W + x] = 0; } good.set(thin);
       const take = (z, q) => { if (good[z] || good[q] !== 1) return; for (let k = 0; k < 3; k++) im.data[z * 4 + k] = im.data[q * 4 + k]; good[z] = 2; };
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) take(j * W + i, j * W + W - 1 - i); for (let z = 0; z < W * H; z++) if (good[z]) good[z] = 1;

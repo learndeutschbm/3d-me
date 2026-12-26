@@ -4,7 +4,7 @@ export const HATS = { none: 'No hat', santa: 'Christmas hat', wool: 'Woolly hat'
 export const HATCOLOURS = { santa: { main: '#b8141c', brim: '#f4f1ea' }, wool: { main: '#2f4f6b', brim: '#2f4f6b' } };
 const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 /** rings of points (all the same length) as a closed solid */
-function loft(rings, ends) {
+export function loft(rings, ends) {
   const n = rings[0].length, pos = rings.flat(2), idx = []; for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < n; i++) { const a = j * n + i, b = j * n + (i + 1) % n, c = a + n, d = b + n; idx.push(a, b, c, b, d, c); }
   const cap = (p, j, flip) => { const m = pos.length / 3; pos.push(...p); for (let i = 0; i < n; i++) { const a = j * n + i, b = j * n + (i + 1) % n; idx.push(...(flip ? [m, a, b] : [m, b, a])); } }; cap(ends[0], 0, false); cap(ends[1], rings.length - 1, true);
   let v = 0; const at = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]; for (let k = 0; k < idx.length; k += 3) { const [a, b, c] = [at(idx[k]), at(idx[k + 1]), at(idx[k + 2])]; v += a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]); } if (v < 0) for (let k = 0; k < idx.length; k += 3) [idx[k + 1], idx[k + 2]] = [idx[k + 2], idx[k + 1]];

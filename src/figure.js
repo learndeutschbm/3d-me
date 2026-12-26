@@ -271,7 +271,7 @@ export function shapeBody(D, d) {
     if (at < old - 1.2 * body) { const N = normals(P, T, fine.n);
       for (let i = 0; i < fine.n; i++) { const y = P[i * 3 + 1]; if (fine.arm[i] > 0.1 || F[i * 4] < -4 || y > old + 14 * body) continue; F[i * 4] = Math.max(F[i * 4] > 0 ? F[i * 4] : -9, (y - at) / body / 10); const out = 1.15 * body * smooth(at - 0.15 * body, at + 0.25 * body, y) * smooth(old + 7 * body, old - 0.5 * body, y), l = Math.hypot(N[i * 3], N[i * 3 + 2]) || 1; P[i * 3] += N[i * 3] / l * out; P[i * 3 + 2] += N[i * 3 + 2] / l * out; } }
   }
-  const add = (g) => { const o = P.length / 3; for (const v of g.P) P.push(v); g.K.forEach((v, i) => { K.push(v); for (let k = 0; k < 4; k++) F.push(g.F ? g.F[i * 4 + k] ?? 0 : 0); A.push(0, 0, 0, 0); }); for (const v of g.T) T.push(v + o); };
+  const add = (g) => { const o = P.length / 3; for (const v of g.P) P.push(v); g.K.forEach((v, i) => { K.push(v); for (let k = 0; k < 4; k++) F.push(g.F ? g.F[i * 4 + k] ?? 0 : 0); for (let k = 0; k < 4; k++) A.push(g.A ? g.A[i * 4 + k] : 0); }); for (const v of g.T) T.push(v + o); };
   const lattice = (D.n - nb) / 2, made = [], ringMid = (s, a) => { const c = [0, 0, 0]; for (let b = 0; b < 36; b++) for (let k = 0; k < 3; k++) c[k] += p[(nb + s * lattice + a * 36 + b) * 3 + k] / 36; return c; };
   for (const s of [0, 1]) {
     const heel = ringMid(s, 0), toe = ringMid(s, 30), sign = Math.sign(heel[0]) || 1, leg = (y) => { let a = 1e9, b = -1e9, c = 1e9, e = -1e9; for (let i = 0; i < nb; i++) if (f[i * 11 + 4] < 0.1 && Math.sign(p[i * 3]) === sign && Math.abs(p[i * 3 + 1] - Math.max(y, m.ankleY * body + 1.5)) < 1.6) { a = Math.min(a, p[i * 3]); b = Math.max(b, p[i * 3]); c = Math.min(c, p[i * 3 + 2]); e = Math.max(e, p[i * 3 + 2]); } return { x: (a + b) / 2, z: (c + e) / 2, rx: (b - a) / 2, rz: (e - c) / 2 }; };
@@ -308,12 +308,29 @@ export function shapeBody(D, d) {
     if (bottom === 'saree' || bottom === 'robe') add(sash(fine, nb, P, { yw, low, body, lift, shoulder: m.shoulderX * wide * body, robe: bottom === 'robe' }));
   }
   if (!barefoot) for (const s of made) for (const g of s.parts) add(g);
-  const neck = [m.neck[0] * body, Y(m.neck[1]) * body + lift, m.neck[2] * body], N = P.length / 3;
+  const neck = [m.neck[0] * body, Y(m.neck[1]) * body + lift, m.neck[2] * body];
   // The collar goes round the outside of the neck, also at the nape.
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2], x = P[i * 3] - neck[0], z = P[i * 3 + 2] - neck[2] - 0.2, r = Math.hypot(x, z); if (h > 0.03 || h < -0.6 || fine.arm[i] > 0.1 || z > 0 || r < 0.5) continue; const t = smooth(-0.6, -0.12, h), more = Math.max(0, 6.2 - r) * t; P[i * 3] += x / r * more; P[i * 3 + 2] += z / r * more; }
   // The stump of the neck hides inside the neck of the head.
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2]; if (h > 0 && fine.arm[i] < 0.1) { const t = Math.min(1, h / 0.22), q = 1 - 0.68 * t * t * (3 - 2 * t); P[i * 3] = neck[0] + (P[i * 3] - neck[0]) * q; P[i * 3 + 2] = neck[2] + 0.9 + (P[i * 3 + 2] - neck[2] - 0.9) * q; A[i * 4 + 3] *= 0.3; if (h > 0.1) P[i * 3 + 1] -= 1.2 * t * body; } }
-  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, along: fine.along, waist: Y((m.hipY + m.shoulderY * 0.55) / 1.55) * body + lift, joint: Y(m.shoulderY) * body + lift, knee: Y(m.kneeY) * body + lift, span: m.shoulderX * wide * body };
+  // A knitted band finishes the collar: an even line all round, whatever the triangles below do.
+  if (bottom !== 'robe') {
+    const M = 96, loop = (h0, tol) => { // an even curve through the points at this distance from the edge
+      const B = 24, c = Array.from({ length: B }, () => [0, 0, 0]); for (let i = 0; i < fine.n; i++) { if (Math.abs(F[i * 4 + 2] - h0) > tol || fine.arm[i] > 0.1) continue; const x = P[i * 3] - neck[0], z = P[i * 3 + 2] - neck[2], q = c[Math.floor((Math.atan2(x, z) / (2 * Math.PI) + 1) * B) % B]; q[0] += Math.hypot(x, z); q[1] += P[i * 3 + 1]; q[2]++; }
+      const on = c.map((q, i) => (q[2] ? [(i + 0.5) / B * 2 * Math.PI, q[0] / q[2], q[1] / q[2]] : null)).filter(Boolean); if (on.length < 14) return null;
+      const f = (a) => [1, Math.cos(a), Math.cos(2 * a), Math.cos(3 * a)], fit = (k) => { const n = 4, m = Array.from({ length: n }, () => new Array(n + 1).fill(0)); for (const q of on) { const v = f(q[0]); for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) m[i][j] += v[i] * v[j]; m[i][n] += v[i] * q[k]; } } for (let i = 0; i < n; i++) { m[i][i] += i === 3 ? 0.6 : 0.01; for (let j = 0; j < n; j++) if (j !== i) { const t = m[j][i] / m[i][i]; for (let l = i; l <= n; l++) m[j][l] -= t * m[i][l]; } } return m.map((r, i) => r[n] / r[i]); };
+      const R = fit(1), H = fit(2), at = (g, a) => f(a).reduce((t, v, i) => t + v * g[i], 0); return (a) => [at(R, a), at(H, a)]; };
+    const up = loop(0, 0.05), dn = loop(-0.17, 0.05);
+    if (up && dn) {
+      const wide2 = (d.top === 'tank' ? 0.75 : 1) * body, prof = [[-0.45, -0.15], [-0.5, 0.2], [-0.28, 0.44], [0.2, 0.46], [0.7, 0.42], [1, 0.3], [1.12, 0.05], [1, -0.35], [0.4, -0.5], [-0.2, -0.45]], Q = prof.length, g = { P: [], T: [], K: [], F: [], A: [] };
+      for (let i = 0; i < M; i++) { const a = 2 * Math.PI * i / M, u = up(a), l = dn(a); let dr = l[0] - u[0], dy = l[1] - u[1]; const n = Math.hypot(dr, dy) || 1; dr /= n; dy /= n; if (dy > -0.35) { dy = -0.35; dr = 0.937; } const or = -dy, oy = dr; // along the cloth, and out of it
+        for (const [t, o] of prof) { const r = u[0] + (dr * t * 1.25 + or * o) * wide2, y = u[1] + (dy * t * 1.25 + oy * o) * wide2, x = neck[0] + Math.sin(a) * r, z = neck[2] + Math.cos(a) * r; g.P.push(x, y, z); g.K.push(1); g.F.push(0.5, -9, -0.065, 9); g.A.push(Math.sin(a) * 0.8, y / body / 10, Math.cos(a) * 0.8 - 0.2, o < 0 ? 0.5 : 0); } }
+      for (let i = 0; i < M; i++) for (let j = 0; j < Q; j++) { const a = i * Q + j, b = i * Q + (j + 1) % Q, c = ((i + 1) % M) * Q + j, e = ((i + 1) % M) * Q + (j + 1) % Q; g.T.push(a, b, c, b, e, c); }
+      let v = 0; for (let k = 0; k < g.T.length; k += 3) { const [q, r, t] = [0, 1, 2].map((m) => g.P.slice(g.T[k + m] * 3, g.T[k + m] * 3 + 3)); v += q[0] * (r[1] * t[2] - r[2] * t[1]) + q[1] * (r[2] * t[0] - r[0] * t[2]) + q[2] * (r[0] * t[1] - r[1] * t[0]); } if (v < 0) for (let k = 0; k < g.T.length; k += 3) [g.T[k], g.T[k + 1]] = [g.T[k + 1], g.T[k]];
+      add(g);
+    }
+  }
+  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: P.length / 3 > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, along: fine.along, waist: Y((m.hipY + m.shoulderY * 0.55) / 1.55) * body + lift, joint: Y(m.shoulderY) * body + lift, knee: Y(m.kneeY) * body + lift, span: m.shoulderX * wide * body };
 }
 
 /** Puts an arm somewhere else, such as round a shoulder. base: points of the figure as it stood; out gets the new ones.

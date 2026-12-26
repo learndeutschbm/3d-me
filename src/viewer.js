@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { loadBody, shapeBody, HEAD, poseArms } from './figure.js';
 import { again, clothUV, fold, GLSL, loadSheet, reader } from './fabric.js';
 import { HATCOLOURS, makeHat } from './hat.js';
+import { makeTail } from './tail.js';
 import { setting } from './settings.js';
 import { prints } from './print.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -57,6 +58,19 @@ export class Viewer {
     this.hat = makeHat(h.kind, this.solid.attributes.position.array, this.crew ? this.tip || 1 : 1).map(({ geo, brim }) => { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: brim ? h.brim : h.main, roughness: 0.95 })); m.name = 'Hat'; m.userData.own = m.material; (this.head.parent || this.scene).add(m); return m; });
     this.leanHead(); for (const m of this.hat) m.material = this.look === 'photo' ? m.userData.own : this[this.look];
   }
+  /** Black hair is shown a little darker than in the photo, where it shines; brown and fair hair keep their colour. */
+  get deep() { const c = this.res?.look?.hair || [40, 32, 28], l = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, t = Math.min(1, Math.max(0, (l - 38) / 34)); return 0.42 * (1 - 0.95 * t); }
+  /** Hair tied behind the head: chosen, or for a woman whose photo shows neither long nor curly hair. */
+  putTail() {
+    for (const m of this.tail || []) { m.removeFromParent(); m.geometry.dispose(); m.userData.own.dispose(); } this.tail = null; const d = this.dress, own = this.res && !this.res.longHair && !this.res.bun, kind = !this.head || !own || this.hair === 'bald' || this.hair === 'bun' ? 'none' : d.tail || (d.on && d.sex === 'woman' && this.res.tied ? 'pony' : 'none'); this.tailIs = kind; if (kind === 'none') return;
+    const B = this.body && this.figure.pos, o = this.body?.position, arm = this.figure?.arm, low = new Float32Array(40).fill(99); if (B) for (let i = 0; i < B.length; i += 3) { const y = B[i + 1] + o.y; if (y > -30 && y < 9 && Math.abs(B[i] + o.x) < 3.4 && !(arm?.[i / 3] > 0.3)) { const k = Math.round(y) + 30; low[k] = Math.min(low[k], B[i + 2] + o.z); } }
+    const e = 2 ** ((this.deep - this.tone.hair) * 0.85), col = this.res.look.hair.map((c) => 255 * (c / 255) ** (e * 0.92)), t = makeTail(kind, this.solid.attributes.position.array, (y) => low[Math.max(0, Math.min(39, Math.round(y) + 30))], col), add = (m, name) => { m.name = name; m.userData.own = m.material; (this.head.parent || this.scene).add(m); (this.tail ||= []).push(m); };
+    add(new THREE.Mesh(t.geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })), 'Tied hair'); if (t.band) add(new THREE.Mesh(t.band, new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.9 })), 'Hair band');
+    const s = t.strands, l = this.threads(s), a = l.geometry.attributes.color; for (let i = 0; i < s.col.length; i++) a.array[i] = 255 * (s.col[i] / 255) ** 2.2; add(l, 'Loose hairs'); l.userData.own = l.material; l.fine = true;
+    this.leanHead(); this.setTail(); }
+  setTail() { for (const m of this.tail || []) { if (m.fine) m.visible = this.look === 'photo'; else m.material = this.look === 'photo' ? m.userData.own : this[this.look]; } }
+  /** Solid things fixed to the head. */
+  get worn() { return [...(this.hat || []), ...(this.tail || []).filter((m) => !m.fine)]; }
   /** Teeth: a small surface between the lips, a little in front of the closed mouth of the model. */
   putMouth() {
     this.teeth?.removeFromParent(); this.teeth?.geometry.dispose(); this.teeth?.userData.own.map.dispose(); this.teeth?.userData.own.dispose(); this.teeth = null; const m = this.res?.mouth; if (!m || !this.head) return;
@@ -72,7 +86,7 @@ export class Viewer {
   /** Lean the head to one side, around the place where the neck leaves the collar. */
   leanHead(deg = this.lean || 0) {
     this.lean = deg; if (!this.head) return; const b = this.body?.position, f = this.figure?.neck, at = b ? new THREE.Vector3(b.x + f[0], b.y + f[1] - 1.5, b.z + f[2]) : new THREE.Vector3(0, -9, -1.5), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -deg * Math.PI / 180), p = at.clone().sub(at.clone().applyQuaternion(q));
-    for (const m of [this.head, this.fur, this.locks, this.beard, this.teeth, ...(this.hat || [])]) if (m) { m.quaternion.copy(q); m.position.copy(p); m.updateMatrix(); }
+    for (const m of [this.head, this.fur, this.locks, this.beard, this.teeth, ...(this.hat || []), ...(this.tail || [])]) if (m) { m.quaternion.copy(q); m.position.copy(p); m.updateMatrix(); }
   }
   /** Several people on one base. order: from left to right in the picture, 'me' for this figure and { v: viewer, lean } for the others.
    *  pose: side, hug, hands, lean or rows. myLean: how this head leans in the photo. */
@@ -182,7 +196,7 @@ export class Viewer {
             float hh(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
             float nn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(hh(i), hh(i + vec3(1,0,0)), f.x), mix(hh(i + vec3(0,1,0)), hh(i + vec3(1,1,0)), f.x), f.y), mix(mix(hh(i + vec3(0,0,1)), hh(i + vec3(1,0,1)), f.x), mix(hh(i + vec3(0,1,1)), hh(i + vec3(1,1,1)), f.x), f.y), f.z); }
             float rd(float n){ float r = 1.0 - abs(2.0 * n - 1.0); return r * r; }
-            float skinAt(){ return vShoe < 0.0 ? -9.0 : max(max(vField.y + sleeve, vField.z), max(hem > 0.0 ? hem - vField.w : -9.0, bareFeet > 0.5 ? -0.33 - vField.w : -9.0)); }
+            float skinAt(){ return vShoe < 0.0 ? -9.0 : max(max(vField.y + sleeve, vField.z - 0.05), max(hem > 0.0 ? hem - vField.w : -9.0, bareFeet > 0.5 ? -0.33 - vField.w : -9.0)); }
             float heightAt(float sk){
               vec3 r = vRest.xyz; if (vShoe < 0.0) return 0.0;
               if (sk > 0.0) return 0.004 * nn(r * 22.0) + 0.0022 * nn(r * 60.0); // pores and fine lines
@@ -210,8 +224,8 @@ export class Viewer {
             } else {
               bool up = vField.x > 0.0; diffuseColor.rgb = up ? shirt : trousers;
               if ((up ? fabric.x : fabric.y) > 0.5) { diffuseColor.rgb = clothAt(up, R.x > 0.0); if (!up && vField.x > -0.12) diffuseColor.rgb *= 0.6 + 0.4 * smoothstep(0.0, -0.12, vField.x); } else {
-              float edge = up ? min(vField.x, min(-(vField.y + sleeve), -vField.z)) : (hem > 0.0 && hem < 7.0 ? vField.w - hem : vField.w + 0.33);
-              if (up && vField.z > -0.13 && vField.z < 0.0) diffuseColor.rgb *= 0.86 + 0.08 * sin(atan(R.x, R.z + 0.2) * 150.0); // knitted collar
+              float edge = up ? min(vField.x, -(vField.y + sleeve)) : (hem > 0.0 && hem < 7.0 ? vField.w - hem : vField.w + 0.33);
+              if (up && abs(vField.z + 0.065) < 0.0004) diffuseColor.rgb *= 0.86 + 0.08 * sin(atan(R.x, R.z + 0.2) * 150.0); // knitted collar
               seamD = min(abs(edge - 0.16), 1.0); diffuseColor.rgb *= 1.0 - 0.28 * smoothstep(0.018, 0.006, seamD); // stitching
               if (!up) { // side seam, pocket and fly
                 float outer = abs(R.x) - 0.1, pocket = abs((abs(R.x) - 1.02) * 0.9 + (R.y - 0.35) * 0.42); diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.02, 0.006, pocket) * step(-0.15, R.y) * step(R.y, 0.95) * smoothstep(0.2, 0.5, R.z);
@@ -228,9 +242,12 @@ export class Viewer {
       };
       this.body = new THREE.Mesh(g, mat); this.body.name = 'Body'; this.body.userData = { paint: mat, own };
       this.body.position.set(0, -7.2 - made.chin, this.neckAt().z - neck[2] - 0.5);
+      { // the edge of the collar all round: how wide and how high
+        const n = 48, o = this.body.position, w = Array.from({ length: n }, () => []), F = made.field; for (let i = 0; i < made.arm.length; i++) if (Math.abs(F[i * 4 + 2] + 0.02) < 0.05 && made.arm[i] < 0.1) { const x = made.pos[i * 3] - neck[0], z = made.pos[i * 3 + 2] - neck[2] - 0.2; w[Math.round((Math.atan2(x, z) / (2 * Math.PI) + 1) * n) % n].push([Math.hypot(x, z), made.pos[i * 3 + 1] + o.y]); }
+        let r = w.map((l) => (l.length ? [Math.min(...l.map((q) => q[0])), l.reduce((t, q) => t + q[1], 0) / l.length] : null)); for (let t = 0; t < n && r.includes(null); t++) r = r.map((q, i) => q || r[(i + 1) % n] || r[(i + n - 1) % n]); this.rim = r[0] ? r : [[6, -99], [6, -99]]; }
       base.position.y = 0; this.body.add(base); this.scene.add(this.body);
     }
-    this.bend(); await this.setPrint(); this.putHat(); this.standTogether(); if (was !== this.dress.on) this.home();
+    this.bend(); await this.setPrint(); this.putHat(); this.putTail(); this.standTogether(); if (was !== this.dress.on) this.home();
   }
   /** Names and logos on the clothes. They sit on the body as thin patches; statues and prints get raised letters. */
   async setPrint(change) {
@@ -342,7 +359,7 @@ export class Viewer {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(res.shirt.pos, 3)); g.setIndex(new THREE.BufferAttribute(res.shirt.tris, 1)); g.computeVertexNormals();
       this.shirt = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: res.shirt.colour, roughness: 0.9 })); this.shirt.name = 'Shirt'; this.scene.add(this.shirt);
     }
-    this.bend(); this.putHat(); this.leanHead(this.lean || 0); this.setLook(this.look); this.home(); this.resize(); const back = () => { if (eye) { this.camera.position.copy(eye[0]); this.controls.target.copy(eye[1]); } else this.home(); }; back(); return this.dress.on ? this.setBody().then(back).catch(() => {}) : Promise.resolve();
+    this.bend(); this.putHat(); this.putTail(); this.leanHead(this.lean || 0); this.setLook(this.look); this.home(); this.resize(); const back = () => { if (eye) { this.camera.position.copy(eye[0]); this.controls.target.copy(eye[1]); } else this.home(); }; back(); return this.dress.on ? this.setBody().then(back).catch(() => {}) : Promise.resolve();
   }
 
   /** Single hairs, drawn as fine lines that catch the light along their length. */
@@ -360,7 +377,7 @@ export class Viewer {
   }
   /** Colour of the single hairs, following the hair slider. */
   tint() {
-    const e = 2 ** ((0.42 - this.tone.hair) * 0.85), map = Uint8Array.from({ length: 256 }, (_, i) => Math.round(255 * (i / 255) ** (e * 2.2)));
+    const e = 2 ** ((this.deep - this.tone.hair) * 0.85), map = Uint8Array.from({ length: 256 }, (_, i) => Math.round(255 * (i / 255) ** (e * 2.2)));
     for (const l of [this.locks, this.beard]) if (l) { const a = l.geometry.attributes.color, c = l.source.col, by = c instanceof Uint8Array ? 1 : 255; for (let i = 0; i < c.length; i++) a.array[i] = map[Math.min(255, Math.round(c[i] * by))]; a.needsUpdate = true; }
   }
 
@@ -372,10 +389,19 @@ export class Viewer {
     for (const [k, v] of Object.entries(this.depth)) if (v) { const f = this.pull[k]; const [x, y, z] = DEPTHS[k].way || [0, 0, 1]; for (let i = 0; i < f.length; i++) if (f[i]) { const m = f[i] * v; pos[i * 3] += (DEPTHS[k].out ? Math.sign(this.start[i * 3]) : x) * m; pos[i * 3 + 1] += y * m; pos[i * 3 + 2] += z * m; } }
     if (this.body) { // the neck goes down into the collar, wherever this body has it
       const n = this.neckAt(), b = this.body.position, f = this.figure.neck, at = [b.x + f[0], b.y + f[1] - 4.8, b.z + f[2] + 0.2], rx = Math.min(1, 5.9 / n.rx), rz = Math.min(1, 5.9 / n.rz);
+      const rim = this.rim, turn = (x, z) => (Math.atan2(x - at[0], z - at[2]) / (2 * Math.PI) + 1) * rim.length;
       for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] < -3 && this.res.hair[i / 3] < 0.6) {
         const low = n.mid + (pos[i + 2] - n.z) * n.tilt, q = Math.min(1, Math.max(0, 1 - (pos[i + 1] - low) / 4.6)), t = q * q * (3 - 2 * q);
         pos[i] += (at[0] + (pos[i] - n.x) * rx - pos[i]) * t; pos[i + 2] += (at[2] + (pos[i + 2] - n.z) * rz - pos[i + 2]) * t; pos[i + 1] += Math.min(0, at[1] - low) * t;
+        // Below the edge of the collar the neck stays inside the cloth.
+        const a = turn(pos[i], pos[i + 2]), k = a | 0, u = a - k, e = rim[k % rim.length], g = rim[(k + 1) % rim.length], R = e[0] * (1 - u) + g[0] * u, Y = e[1] * (1 - u) + g[1] * u, d = Math.hypot(pos[i] - at[0], pos[i + 2] - at[2]), most = Math.max(2, R - 0.45 + 0.5 * (pos[i + 1] - Y)); if (d > most && pos[i + 1] < Y + 3) { pos[i] = at[0] + (pos[i] - at[0]) * most / d; pos[i + 2] = at[2] + (pos[i + 2] - at[2]) * most / d; }
       }
+    }
+    if (this.body && this.res.longHair) { // long hair lies on the back and the shoulders, not inside them
+      const F = this.figure, o = this.body.position, S = 1.5, N = 30, back = new Float32Array(N * 12).fill(99); for (let i = 0; i < F.arm.length; i++) { const x = F.pos[i * 3] + o.x + N / 2 * S, y = F.pos[i * 3 + 1] + o.y + 16; if (y < 0 || y >= 12 * S || x < 0 || x >= N * S) continue; const k = (y / S | 0) * N + (x / S | 0); back[k] = Math.min(back[k], F.pos[i * 3 + 2] + o.z); }
+      for (let k = N; k < back.length; k++) back[k] = Math.min(back[k], back[k - N] + 0.4 * S); // and leaves the head in one long line
+      const far = back.map((z, k) => Math.min(z, k >= N ? back[k - N] : 99, k + N < back.length ? back[k + N] : 99, k % N ? back[k - 1] : 99, (k + 1) % N ? back[k + 1] : 99)), at = (x, y) => { const a = Math.min(N - 1.001, Math.max(0, (x + N / 2 * S) / S - 0.5)), b = Math.min(10.999, Math.max(0, (y + 16) / S - 0.5)), i = a | 0, j = b | 0, u = a - i, v = b - j; return (far[j * N + i] * (1 - u) + far[j * N + i + 1] * u) * (1 - v) + (far[(j + 1) * N + i] * (1 - u) + far[(j + 1) * N + i + 1] * u) * v; };
+      for (let i = this.res.scalp.length; i < pos.length; i += 3) if (pos[i + 1] < 0 && pos[i + 2] < -1) { const z = at(pos[i], pos[i + 1]), deep = Math.min(1, Math.max(0, -pos[i + 2] - 1) / 5); if (z < 50) { const d = Math.max(0, pos[i + 2] - (z - 0.9 - 0.25 * deep)); pos[i + 2] -= d * deep * Math.min(1, -pos[i + 1] / 5); } }
     }
     for (const l of [this.locks, this.beard]) if (l) { const s = l.source, o = l.geometry.attributes.position; for (let i = 0; i < s.root.length; i++) { const j = s.root[i] * 3; for (let k = 0; k < 3; k++) o.array[i * 3 + k] = s.pos[i * 3 + k] + pos[j + k] - this.start[j + k]; } o.needsUpdate = true; }
     this.solid.setIndex(this.shade); this.solid.computeVertexNormals(); this.solid.setIndex(this.sealed); // shade without the flat base
@@ -392,7 +418,7 @@ export class Viewer {
   /** Colour sliders: brightness and warmth of the skin, brightness of the hair. Values run from -1 to 1. */
   paint() {
     const { texture: t, skinArea, eyes: lift } = this.res, d = t.data, o = new Uint8ClampedArray(d);
-    const light = this.tone.light, warm = this.tone.warm - 0.07, hair = this.tone.hair - 0.5, open = 0.6 + 0.4 * this.tone.eyes; // the middle of each slider
+    const light = this.tone.light, warm = this.tone.warm - 0.07, hair = this.tone.hair - 0.08 - this.deep, open = 0.6 + 0.4 * this.tone.eyes; // the middle of each slider
     const clear = Float32Array.from({ length: 256 }, (_, v) => Math.exp(v / 280 * Math.max(0, open)));
     {
       const table = (v, lift, tint) => 255 * Math.min(1, Math.max(0, (v / 255) ** (2 ** (-lift * 0.85)) * (1 + tint)));
@@ -406,7 +432,7 @@ export class Viewer {
 
   clear() {
     if (this.body) { this.scene.remove(this.body); this.body.geometry.dispose(); this.body = null; }
-    for (const m of [this.head, this.fur, this.locks, this.beard, this.shirt, this.teeth, ...(this.hat || [])]) if (m) { m.removeFromParent(); m.geometry.dispose(); }
+    for (const m of [this.head, this.fur, this.locks, this.beard, this.shirt, this.teeth, ...(this.hat || []), ...(this.tail || [])]) if (m) { m.removeFromParent(); m.geometry.dispose(); }
     this.fur?.material.dispose(); this.locks?.material.dispose(); this.beard?.material.dispose(); this.locks = this.beard = this.teeth = null; this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
   }
   setLook(look) {
@@ -421,7 +447,7 @@ export class Viewer {
     }
     if (this.crew) { for (const p of this.crew) if (p.root) p.v.setLook(look); if (this.oval) this.oval.material = look === 'photo' ? this.oval.userData.own : this[look]; }
     if (this.teeth) this.teeth.visible = look === 'photo';
-    for (const m of this.hat || []) m.material = look === 'photo' ? m.userData.own : this[look];
+    for (const m of this.hat || []) m.material = look === 'photo' ? m.userData.own : this[look]; this.setTail();
     if (this.fur) this.fur.visible = look === 'photo'; for (const l of [this.locks, this.beard]) if (l) l.visible = look === 'photo';
     if (this.shirt) { this.shirt.material = look === 'photo' ? new THREE.MeshStandardMaterial({ color: this.res.shirt.colour, roughness: 0.9 }) : this[look]; }
   }
@@ -453,15 +479,15 @@ export class Viewer {
   group() {
     const g = this.head.geometry.clone(); g.deleteAttribute('hair');
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head'; m.position.copy(this.head.position); m.quaternion.copy(this.head.quaternion);
-    const all = new THREE.Group(); all.add(m); if (this.teeth) { const q = new THREE.Mesh(this.teeth.geometry, this.teeth.userData.own); q.name = 'Teeth'; q.position.copy(this.teeth.position); q.quaternion.copy(this.teeth.quaternion); all.add(q); } for (const h of this.hat || []) { const q = new THREE.Mesh(h.geometry, h.userData.own); q.name = 'Hat'; q.position.copy(h.position); q.quaternion.copy(h.quaternion); all.add(q); } if (this.shirt) all.add(this.shirt.clone());
+    const all = new THREE.Group(); all.add(m); if (this.teeth) { const q = new THREE.Mesh(this.teeth.geometry, this.teeth.userData.own); q.name = 'Teeth'; q.position.copy(this.teeth.position); q.quaternion.copy(this.teeth.quaternion); all.add(q); } for (const h of this.worn) { const q = new THREE.Mesh(h.geometry, h.userData.own); q.name = h.name; q.position.copy(h.position); q.quaternion.copy(h.quaternion); all.add(q); } if (this.shirt) all.add(this.shirt.clone());
     if (this.body) {
       const o = this.body.userData.own, f = this.body.geometry.attributes.field, sh = this.body.geometry.attributes.shoe, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field'); h.deleteAttribute('shoe'); for (const k of ['rest', 'cloth', 'turn']) h.deleteAttribute(k);
-      for (let i = 0; i < f.count; i++) (sh.getX(i) < -2.5 ? (f.getW(i) > 0.5 && f.getX(i) < 4.5 ? o.trim : o.trousers) : sh.getX(i) < 0 ? o.shoes : Math.max(f.getY(i) + o.sleeve.value, f.getZ(i), o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
+      for (let i = 0; i < f.count; i++) (sh.getX(i) < -2.5 ? (f.getW(i) > 0.5 && f.getX(i) < 4.5 ? o.trim : o.trousers) : sh.getX(i) < 0 ? o.shoes : Math.max(f.getY(i) + o.sleeve.value, f.getZ(i) - 0.05, o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
       const { fabric, front, back } = this.fabric; if (front && (fabric[0] || fabric[1])) { // the cloth of the photos, one colour for each point
         const A = reader(front.img), B = back && reader(back.img), L = this.body.geometry.attributes.cloth, U = this.body.geometry.attributes.turn, P = this.body.geometry.attributes.position, q = new THREE.Color();
         for (let i = 0; i < f.count; i++) {
           const part = sh.getX(i), up = part > 0 && f.getX(i) > 0; if ((part < 0 && part > -2.5) || (part < -2.5 && f.getW(i) > 1.5) || !(up ? fabric[0] : fabric[1])) continue;
-          if (part > 0 && Math.max(f.getY(i) + o.sleeve.value, f.getZ(i), o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0) continue;
+          if (part > 0 && Math.max(f.getY(i) + o.sleeve.value, f.getZ(i) - 0.05, o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0) continue;
           const s = P.getX(i) > 0 ? 1 : 0, w = Math.min(1, Math.max(0, U.getX(i) * 2.5 + 0.5)), arm = up && U.getY(i) > 0.5, name = up ? (arm ? 'arm' + s : 'top') : fabric[2] ? 'tube' : 'leg' + s, u = up && !arm ? L.getX(i) : L.getZ(i), v = up && !arm ? L.getY(i) : L.getW(i), a = A(name, fold(u), v), b = B ? B(name, fold(u), v) : name === 'top' && fabric[3] < 0 ? A(name, again(u), 0.17 + Math.abs(v - 0.17)) : A(name, fold(u), v);
           q.setRGB(...a.map((x, k) => (x * w + b[k] * (1 - w)) / 255), THREE.SRGBColorSpace).toArray(c, i * 3);
         }
@@ -479,7 +505,7 @@ export class Viewer {
   }
   /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
   printable(stand, bare) {
-    const parts = [this.solid, ...(this.hat || []).map((h) => h.geometry)].map((g) => g.clone().applyMatrix4(this.head.matrix)), two = !bare && this.crew && this.oval;
+    const parts = [this.solid, ...this.worn.map((h) => h.geometry)].map((g) => { const c = new THREE.BufferGeometry(); c.setAttribute('position', g.attributes.position.clone()); if (g.index) c.setIndex(g.index.clone()); return c; }).map((g) => g.applyMatrix4(this.head.matrix)), two = !bare && this.crew && this.oval;
     if (two) { for (const p of this.crew) if (p.root) { const g = p.v.printable(false, true); g.scale(...p.root.scale.toArray()); g.translate(...p.root.position.toArray()); parts.push(g); } parts.push(this.oval.geometry.clone()); }
     if (this.body) for (const m of two || bare ? [this.body] : [this.body, this.body.children[0]]) { const g = m.geometry.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
     if (this.body) for (const m of this.printed || []) { m.thick ??= m.raised(0.85); const g = m.thick.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }

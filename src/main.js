@@ -1,6 +1,7 @@
 import { far } from './colour.js';
 import { setting, choose } from './settings.js';
 import { HATS, HATCOLOURS } from './hat.js';
+import { TAILS } from './tail.js';
 import { PLACES, FONTS, PLAIN, readLogo } from './print.js';
 import { analyse, loadModels, people, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
@@ -197,7 +198,7 @@ async function build(prefix = '') {
     const eyesShut = res.shut < SHUT, ready = await looks(res, 'own', eyesShut ? $('iris').value : null), total = secs(performance.now() - t0);
     spent[names.length] = performance.now() - last; try { localStorage.setItem('steps', JSON.stringify(spent.map((v) => Math.round(Math.max(60, v))))); } catch { /* no storage */ }
     $('percent').textContent = '100%'; $('fill').style.width = '100%'; await new Promise((r) => setTimeout(r, 180)); making?.clear(); screen('result');
-    viewer.dress.hat = SLOTS[0].view?.hat || null; viewer.lean = 0; viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); (saving = (setting('keep') ? autosave() : Promise.resolve()).finally(() => { saving = null; })).then(showCrew);
+    viewer.dress.hat = SLOTS[0].view?.hat || null; viewer.dress.tail = null; viewer.lean = 0; viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); (saving = (setting('keep') ? autosave() : Promise.resolve()).finally(() => { saving = null; })).then(showCrew);
     $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (shut) say('Your eyes were closed in the photo, so they were opened. You can switch this off under View.', 8000);
@@ -327,7 +328,7 @@ async function reopen(e, alone) {
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
     screen('result'); viewer ??= new Viewer($('three')); viewer.setGroup(null); crew = null; viewer.dress.on = false;
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; delete s.mate; delete s.crew; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, hat: null, ...s.dress }); viewer.lean = 0; const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; delete s.mate; delete s.crew; Object.assign(viewer, s); Object.assign(viewer.dress, { tail: null, sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, hat: null, ...s.dress }); viewer.lean = 0; const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
     await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; kept(); sync(); fit(); const w = e.set?.crew || (e.set?.mate && { pose: e.set.mate.close ? 'hug' : 'side', order: e.set.mate.side > 0 ? [{ me: true, lean: e.set.mate.close?.[0] }, { id: e.set.mate.id, lean: e.set.mate.close?.[1] }] : [{ id: e.set.mate.id, lean: e.set.mate.close?.[1] }, { me: true, lean: e.set.mate.close?.[0] }] });
     if (w && !alone) { const have = new Set((await listHeads()).map((x) => x.id)), left = w.order.filter((p) => p.me || have.has(p.id)); if (left.length > 1) await together(left, w.pose).catch(console.error); if (left.length < w.order.length) say('Somebody of this group was deleted.', 5000); } showCrew();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
@@ -391,6 +392,7 @@ function wrap(k) {
   if (!was && !now) return { bottom: k };
   return { bottom: k, plain: now ? plain : null, ...plain, ...(now || {}), ...(k === 'saree' && d.top === 'long' ? { top: 'tee' } : {}) };
 }
+chips($('tails'), 'tailIs', TAILS, (k) => { viewer.dress.tail = k; viewer.putTail(); press('tailIs', viewer.tailIs); if (k !== 'none' && viewer.tailIs === 'none') say('Long hair is not tied. Choose another hair style first.', 5000); fit(); touched(); });
 chips($('hats'), 'hatIs', HATS, (k) => { const seen = SLOTS[0].view?.hat; viewer.dress.hat = k === 'none' ? null : { kind: k, ...(seen?.kind === k ? seen : HATCOLOURS[k]) }; if (viewer.dress.on) wear(); else { viewer.putHat(); press('hatIs', k); fit(); touched(); } });
 chips($('styles'), 'hairIs', HAIR, hairStyle);
 for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear(kind === 'bottom' ? wrap(k) : { [kind]: k, ...(kind === 'top' ? { long: null } : {}) }));
@@ -424,7 +426,7 @@ function syncPrint() {
 async function syncBody() {
   const d = viewer.dress, on = d.on;
   $('dress').hidden = !on; $('parts-go').hidden = !on; $('stand').parentElement.hidden = on;
-  press('figure', on ? d.sex : 'head'); press('build', String(d.build)); press('pose', String(d.pose)); press('arms', String(d.arms || 0)); syncPrint(); showCloth(); press('top', d.top || 'long'); press('bottom', d.bottom || 'trousers'); press('footwear', d.footwear || 'shoes'); press('hairIs', viewer.hair || 'own');
+  press('figure', on ? d.sex : 'head'); press('build', String(d.build)); press('pose', String(d.pose)); press('arms', String(d.arms || 0)); syncPrint(); showCloth(); press('top', d.top || 'long'); press('bottom', d.bottom || 'trousers'); press('footwear', d.footwear || 'shoes'); press('hairIs', viewer.hair || 'own'); press('tailIs', viewer.tailIs || 'none');
   for (const i of document.querySelectorAll('[data-cloth]')) { const k = i.dataset.cloth, own = viewer.body?.userData.own; i.value = k === 'skin' ? (own ? '#' + own.bare.value.getHexString() : i.value) : d[k] || '#c9a24a'; } $('trim-box').hidden = !CLOTHS[d.bottom];
   if (!on) return;
   const n = natural(await loadBody(), d), s = d.size || {}; $('tall').value = Math.round(n.height);
