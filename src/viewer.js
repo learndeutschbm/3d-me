@@ -348,19 +348,16 @@ export class Viewer {
     const s = this.renderer.domElement, c = document.createElement('canvas'), k = Math.min(s.width, s.height); c.width = c.height = size;
     const g = c.getContext('2d'); g.fillStyle = '#d5dcd3'; g.fillRect(0, 0, size, size); g.drawImage(s, (s.width - k) / 2, (s.height - k) / 2, k, k, 0, 0, size, size); return c.toDataURL('image/jpeg', 0.85);
   }
-  /** A framed picture of the figure, as a PNG. */
+  /** The view on screen as a picture for sharing, upright 4:5. */
   portrait() {
-    const W = 1080, H = 1350, size = this.renderer.getSize(new THREE.Vector2()), ratio = this.renderer.getPixelRatio(), keep = [this.camera.aspect, this.camera.fov, this.camera.position.clone(), this.camera.quaternion.clone()];
-    const b = new THREE.Box3().setFromObject(this.head); if (this.shirt) b.expandByObject(this.shirt);
-    const mid = (b.min.y + b.max.y) / 2, tall = b.max.y - b.min.y;
-    this.renderer.setPixelRatio(1); this.renderer.setSize(W, H, false);
-    this.camera.aspect = W / H; this.camera.fov = 24; this.camera.position.set(16, mid + 3, tall * 2.95); this.camera.lookAt(0, mid + tall * 0.02, 0); this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
-    const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = c.getContext('2d'), f = g.createRadialGradient(W * 0.5, H * 0.42, 80, W * 0.5, H * 0.5, H * 0.75);
-    f.addColorStop(0, '#f7ead2'); f.addColorStop(1, '#e3b98f'); g.fillStyle = f; g.fillRect(0, 0, W, H); g.drawImage(this.renderer.domElement, 0, 0);
-    [this.camera.aspect, this.camera.fov] = keep; this.camera.position.copy(keep[2]); this.camera.quaternion.copy(keep[3]); this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false);
-    return new Promise((ok) => c.toBlob(ok, 'image/png'));
+    const W = 1080, H = 1350, cam = this.camera, size = this.renderer.getSize(new THREE.Vector2()), ratio = this.renderer.getPixelRatio(), was = [cam.aspect, cam.fov], c = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = c.getContext('2d');
+    try {
+      this.renderer.setPixelRatio(1); this.renderer.setSize(W, H, false);
+      if (cam.aspect < W / H) cam.fov = 2 * Math.atan(Math.tan(cam.fov * Math.PI / 360) * cam.aspect / (W / H)) * 180 / Math.PI; // never show less at the sides than a narrow screen does
+      cam.aspect = W / H; cam.updateProjectionMatrix(); this.renderer.render(this.scene, cam);
+      const f = g.createRadialGradient(W * 0.5, H * 0.42, 80, W * 0.5, H * 0.5, H * 0.75); f.addColorStop(0, '#f1f4ee'); f.addColorStop(1, '#c9d4ca'); g.fillStyle = f; g.fillRect(0, 0, W, H); g.drawImage(this.renderer.domElement, 0, 0);
+    } finally { [cam.aspect, cam.fov] = was; cam.updateProjectionMatrix(); this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false); this.renderer.render(this.scene, cam); }
+    return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('picture'))), 'image/jpeg', 0.92));
   }
   async glb() {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');

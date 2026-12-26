@@ -27,6 +27,7 @@ const screen = (name) => {
   for (const s of ['capture', 'work', 'result', 'pair', 'duo']) $(s).hidden = s !== name;
   $('mode').hidden = name !== 'capture' && name !== 'pair';
   document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === name));
+  $('share').hidden = name !== 'result';
   $('again').hidden = name !== 'result' && name !== 'duo';
   $('install').hidden = installed() || name === 'result' || name === 'duo';
   scrollTo(0, 0);
@@ -393,6 +394,34 @@ async function saveFile(btn, make, name) {
   } catch (e) { console.error(e); say('The file could not be saved. Try again.', 6000); }
   btn.disabled = false;
 }
+
+// ---- Sharing
+const APP = 'https://3d-me.vercel.app', TELL = $('share-say').textContent; let shot = null;
+const can = (file) => { try { return !!navigator.canShare?.({ files: [file] }); } catch { return false; } };
+const pass = async (data) => { try { await navigator.share(data); return true; } catch (e) { if (e.name === 'AbortError') return true; console.error(e); return false; } }; // closing the phone's own share menu is not a fault
+function keepFile(file) { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+$('share').onclick = async () => {
+  if (busy || !viewer?.res) return;
+  try { shot = new File([await viewer.portrait()], '3d-me.jpg', { type: 'image/jpeg' }); } catch (e) { console.error(e); return say('The picture could not be made. Try again.', 5000); }
+  if ($('share-pic').src) URL.revokeObjectURL($('share-pic').src); $('share-pic').src = URL.createObjectURL(shot); $('share-send').hidden = !can(shot); $('share-say').textContent = TELL; $('sharing').showModal();
+};
+$('share-send').onclick = async () => { if (!await pass({ files: [shot] })) $('share-say').textContent = 'Sharing did not work here. Save the picture and send it from your gallery.'; };
+$('share-keep').onclick = () => { keepFile(shot); $('share-say').textContent = 'Picture saved in your downloads.'; };
+$('share-model').onclick = async () => {
+  const b = $('share-model'); b.disabled = true; $('share-say').textContent = 'Making the 3D file…';
+  try {
+    const file = new File([await viewer.glb()], '3d-me.glb', { type: 'model/gltf-binary' });
+    // Android does not let web pages hand over 3D files, so there the file is saved instead.
+    if (can(file) && await pass({ files: [file] })) $('share-say').textContent = TELL;
+    else { keepFile(file); $('share-say').textContent = 'This phone cannot send 3D files straight from the app. The file 3d-me.glb is saved in your downloads: attach it in WhatsApp or email as a document.'; }
+  } catch (e) { console.error(e); $('share-say').textContent = 'The 3D file could not be made. Try again.'; }
+  b.disabled = false;
+};
+$('share-link').onclick = async () => {
+  if (navigator.share && await pass({ title: '3D Me', text: 'Make a 3D figure of yourself from photos', url: APP })) return;
+  try { await navigator.clipboard.writeText(APP); $('share-say').textContent = 'Link copied.'; } catch { $('share-say').textContent = 'Send this link: ' + APP; }
+};
+$('share-shut').onclick = () => $('sharing').close();
 
 // ---- Installing
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

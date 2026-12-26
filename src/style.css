@@ -147,3 +147,4 @@ body.live { overflow: hidden; }
 .paints label[hidden] { display: none; }
 .name-row { display: flex; align-items: center; gap: 8px; } .name-row input[type=text] { flex: 1; min-width: 0; font: inherit; min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: #1f3a34; }
 #logo-pic { width: 44px; height: 44px; object-fit: contain; border-radius: 8px; background: repeating-conic-gradient(#d5dcd3 0 25%, #fff 0 50%) 0 0 / 12px 12px; } #print .chips { margin-top: 8px; } #logo-pic[hidden] { display: none; }
+#share { background: var(--ink); color: var(--panel); } #sharing { max-height: 92dvh; overflow-y: auto; } #share-pic { display: block; width: auto; max-width: 100%; height: min(28dvh, 340px); margin: 0 auto 14px; border-radius: 14px; } #sharing .actions { margin-bottom: 10px; } #share-shut { width: 100%; }

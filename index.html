@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="again" hidden>Back</button></div></header>
+  <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="share" hidden>Share</button><button id="again" hidden>Back</button></div></header>
   <main>
     <div id="mode" class="looks" role="tablist"><button role="tab" data-mode="capture" aria-selected="true">My 3D head</button><button role="tab" data-mode="pair" aria-selected="false">Two people</button></div>
     <section id="pair" hidden>
@@ -171,6 +171,13 @@
     <p id="tip" role="status" aria-live="assertive"></p>
     <div class="cam-low"><button id="cam-flip" aria-label="Switch camera">Flip</button><button id="shutter" aria-label="Take the photo now"></button><button id="cam-skip" hidden>Skip</button></div>
   </section>
+  <dialog id="sharing" aria-labelledby="share-title">
+    <h2 id="share-title">Share</h2>
+    <img id="share-pic" alt="Picture of your 3D figure as it is on the screen now">
+    <div class="actions"><button class="btn main" id="share-send">Share picture</button><button class="btn" id="share-keep">Save picture to phone</button><button class="btn" id="share-model">Share 3D model (GLB)</button><button class="btn" id="share-link">Share link to the app</button></div>
+    <p id="share-say" role="status">The picture shows the view on your screen. The app link does not contain your head or photos.</p>
+    <button class="btn" id="share-shut">Close</button>
+  </dialog>
   <dialog id="sure"><h2 id="sure-title"></h2><p id="sure-text"></p><form method="dialog" class="actions"><button class="btn danger" value="yes">Delete</button><button class="btn" value="no">Keep</button></form></dialog>
   <dialog id="naming"><form method="dialog" class="actions"><label for="name-in"><b>Name of this head</b></label><input id="name-in" maxlength="30" autocomplete="off"><button class="btn main" value="yes">Save</button><button class="btn" value="no" formnovalidate>Cancel</button></form></dialog>
   <dialog id="how"><h2>Install 3D Me</h2><p id="howtext"></p><form method="dialog"><button class="btn main">OK</button></form></dialog>
