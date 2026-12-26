@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadBody, shapeBody, HEAD } from './figure.js';
+import { loadBody, shapeBody, HEAD, poseArms } from './figure.js';
 import { again, clothUV, fold, GLSL, loadSheet, reader } from './fabric.js';
 import { HATCOLOURS, makeHat } from './hat.js';
 import { setting } from './settings.js';
@@ -54,7 +54,7 @@ export class Viewer {
   /** A hat on the head as it is now. hat: { kind, main, brim } */
   putHat() {
     for (const m of this.hat || []) { m.removeFromParent(); m.geometry.dispose(); m.userData.own.dispose(); } this.hat = null; const h = this.dress.hat; if (!this.head || !h || !HATCOLOURS[h.kind]) return;
-    this.hat = makeHat(h.kind, this.solid.attributes.position.array, this.mate ? -this.side : 1).map(({ geo, brim }) => { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: brim ? h.brim : h.main, roughness: 0.95 })); m.name = 'Hat'; m.userData.own = m.material; (this.head.parent || this.scene).add(m); return m; });
+    this.hat = makeHat(h.kind, this.solid.attributes.position.array, this.crew ? this.tip || 1 : 1).map(({ geo, brim }) => { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: brim ? h.brim : h.main, roughness: 0.95 })); m.name = 'Hat'; m.userData.own = m.material; (this.head.parent || this.scene).add(m); return m; });
     this.leanHead(); for (const m of this.hat) m.material = this.look === 'photo' ? m.userData.own : this[this.look];
   }
   /** Teeth: a small surface between the lips, a little in front of the closed mouth of the model. */
@@ -74,29 +74,58 @@ export class Viewer {
     this.lean = deg; if (!this.head) return; const b = this.body?.position, f = this.figure?.neck, at = b ? new THREE.Vector3(b.x + f[0], b.y + f[1] - 1.5, b.z + f[2]) : new THREE.Vector3(0, -9, -1.5), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -deg * Math.PI / 180), p = at.clone().sub(at.clone().applyQuaternion(q));
     for (const m of [this.head, this.fur, this.locks, this.beard, this.teeth, ...(this.hat || [])]) if (m) { m.quaternion.copy(q); m.position.copy(p); m.updateMatrix(); }
   }
-  /** Another figure next to this one, on one base. other: a viewer that already shows it; side: 1 = right in the picture, -1 = left. */
-  setMate(other, side = 1, close = null) { // close: [lean of this head, lean of the other], heads together
-    this.close = close;
-    if (this.mate && this.mate !== other) { this.scene.remove(this.pairUp); this.mate = null; this.leanHead(0); if (this.body) { this.body.rotation.z = 0; } }
-    if (other && !this.mate) { this.mate = other; other.renderer.setAnimationLoop(null); this.pairUp = new THREE.Group(); for (const k of ['head', 'fur', 'locks', 'beard', 'teeth', 'body', 'shirt']) if (other[k]) this.pairUp.add(other[k]); for (const m of other.hat || []) this.pairUp.add(m); this.scene.add(this.pairUp); other.renderer.dispose(); other.renderer.forceContextLoss(); }
-    this.side = side; if (this.dress.hat) this.putHat(); if (this.mate?.dress.hat) { this.mate.side = -side; this.mate.mate = true; this.mate.putHat(); this.mate.mate = null; } this.standTogether(); this.setLook(this.look);
+  /** Several people on one base. order: from left to right in the picture, 'me' for this figure and { v: viewer, lean } for the others.
+   *  pose: side, hug, hands, lean or rows. myLean: how this head leans in the photo. */
+  setGroup(order = null, pose = 'side', myLean = 0) {
+    const keep = new Set((order || []).filter((o) => o !== 'me').map((o) => o.v));
+    for (const p of this.crew || []) if (p.root && !keep.has(p.v)) this.scene.remove(p.root);
+    if (!order || order.length < 2) { this.crew = null; this.oval?.removeFromParent(); this.oval?.geometry.dispose(); this.oval = null; if (this.body) this.body.children[0].visible = true; this.armsBack(); this.leanHead(0); return; }
+    const was = new Map((this.crew || []).filter((p) => p.root).map((p) => [p.v, p.root]));
+    this.crew = order.map((o) => { if (o === 'me') return { v: this, root: null, lean: myLean };
+      const v = o.v; let root = was.get(v); if (!root) { v.renderer.setAnimationLoop(null); root = new THREE.Group(); for (const k of ['head', 'fur', 'locks', 'beard', 'teeth', 'body', 'shirt']) if (v[k]) root.add(v[k]); for (const m of v.hat || []) root.add(m); v.renderer.dispose(); v.renderer.forceContextLoss(); } this.scene.add(root); return { v, root, lean: o.lean || 0 }; });
+    this.stance = pose; this.crew.forEach((p, i) => { p.v.tip = i < this.crew.length / 2 ? -1 : 1; if (p.v.dress.hat) p.v.putHat(); }); this.standTogether(); this.setLook(this.look);
   }
+  /** Arms as they were before somebody was held. */
+  armsBack() { if (this.held && this.body) { this.figure.pos.set(this.held); this.fresh(); } this.held = null; }
+  fresh() { const g = this.body.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); }
   standTogether() {
-    const o = this.mate, b = this.body; this.oval?.removeFromParent(); this.oval?.geometry.dispose(); this.oval = null; if (b) b.children[0].visible = true; if (!o) return; if (!b || !o.body) { this.pairUp.visible = false; return; } this.pairUp.visible = true;
-    const k = this.figure.unit / o.figure.unit, half = (g) => Math.max(g.boundingBox.max.x, -g.boundingBox.min.x), g = this.pairUp; let wide = (half(b.geometry) + half(o.body.geometry) * k) - 0.8, back = 0; this.leanHead(this.close?.[0] || 0); o.leanHead(this.close?.[1] || 0);
-    if (this.close) { back = this.nearest(o, k, wide); wide = this.apart; back = this.figure.unit * 1 > 0 ? back : 0; }
-    g.scale.setScalar(k); // both in the same scale, so the taller one is taller
-    g.position.set(this.side * wide - o.body.position.x * k, b.position.y - o.body.position.y * k, b.position.z - o.body.position.z * k + back); this.apart = wide;
-    b.children[0].visible = o.body.children[0].visible = false;
-    const box = (m, s) => { const q = m.children[0].geometry; q.computeBoundingBox(); return [q.boundingBox.max.z * s, q.boundingBox.min.z * s, q.boundingBox.max.x * s]; }, A = box(b, 1), B = box(o.body, k), z0 = Math.min(A[1], B[1]), z1 = Math.max(A[0], B[0]), rx = (wide + A[2] + B[2]) / 2, rz = (z1 - z0) / 2 + 1, foot = new THREE.CylinderGeometry(1, 1.04, 5.12, 128); foot.scale(rx, 1, rz);
-    foot.translate(b.position.x + (this.side * (wide + B[2]) - this.side * A[2]) / 2, b.position.y - 2.44, b.position.z + (z0 + z1) / 2); this.oval = new THREE.Mesh(foot, b.children[0].userData.own || b.children[0].material); this.oval.name = 'Base'; this.oval.userData.own = this.oval.material; this.scene.add(this.oval);
+    const C = this.crew, b = this.body; this.oval?.removeFromParent(); this.oval?.geometry.dispose(); this.oval = null; if (b) b.children[0].visible = true; if (!C) return; const ready = b && C.every((p) => p.v.body); for (const p of C) if (p.root) p.root.visible = !!ready; if (!ready) return;
+    const N = C.length, pose = this.stance, U = this.figure.unit, near = pose === 'hug' || pose === 'lean'; let held = 0;
+    for (const p of C) { const f = p.v.figure, g = p.v.body.geometry; p.v.armsBack(); p.k = U / f.unit; let w = 0; for (let i = 0; i < f.arm.length; i++) if (f.arm[i] < 0.05 && f.pos[i * 3 + 1] > f.waist && f.pos[i * 3 + 1] < f.joint) w = Math.max(w, Math.abs(f.pos[i * 3])); p.torso = Math.max(w, f.span) * p.k; p.half = Math.max(g.boundingBox.max.x, -g.boundingBox.min.x) * p.k; p.tall = f.chin * p.k; p.x = 0; p.z = 0; }
+    // Heads lean as in the photo, at least a little towards each other, and never far away from each other.
+    C.forEach((p, i) => { const inward = i < (N - 1) / 2 ? 1 : i > (N - 1) / 2 ? -1 : 0, most = N === 2 ? 24 : 12, v = Math.max(-most, Math.min(most, p.lean)); p.v.leanHead(near ? (inward && v * inward < 6 ? inward * (N === 2 ? 8 : 5) : v) : 0); });
+    const place = (p) => { const o = p.v.body.position; if (p.root) { p.root.scale.setScalar(p.k); p.root.position.set(b.position.x + p.x - o.x * p.k, b.position.y - o.y * p.k, b.position.z - o.z * p.k + p.z); p.root.updateMatrix(); } };
+    if (pose === 'rows') { // the tall ones behind, in the gaps
+      const by = [...C].sort((p, q) => q.tall - p.tall), back = by.slice(0, Math.floor(N / 2)), rows = [C.filter((p) => !back.includes(p)), C.filter((p) => back.includes(p))]; rows.forEach((R, r) => { let x = 0; R.forEach((p, i) => { if (i) x += (R[i - 1].half + p.half) * (r ? 1.12 : 1) + 0.5; p.x = x; }); const mid = x / 2; for (const p of R) { p.x -= mid; p.z = r ? -17 : 0; } if (rows[0].length === R.length && r) for (const p of R) p.x += R[0].half; });
+      const me = C.find((p) => !p.root), dx = me.x, dz = me.z; for (const p of C) { p.x -= dx; p.z -= dz; }
+    } else {
+      for (let i = 1; i < N; i++) { const p = C[i - 1], q = C[i]; let gap = p.half + q.half - 0.8; if (near) { gap = p.torso + q.torso - 0.6; const need = this.nearest(p, q); gap = Math.max(gap, need - 0.6); } if (pose === 'hands') gap = p.half + q.half + 1.5; q.x = p.x + gap; }
+      const m = C.find((p) => !p.root).x; for (const p of C) p.x -= m;
+    }
+    for (const p of C) { place(p); p.jobs = []; }
+    // Everything below in the common space; the jobs are given in each figure's own.
+    const inBody = (p, v) => { const o = p.root ? p.root.position : { x: 0, y: 0, z: 0 }, c = p.v.body.position; return [(v[0] - o.x) / p.k - c.x, (v[1] - o.y) / p.k - c.y, (v[2] - o.z) / p.k - c.z]; }, y0 = b.position.y, X = (p) => b.position.x + p.x, high = (p, h) => y0 + h * p.k;
+    const back = (p, x, y) => { const [lx, ly] = inBody(p, [x, y, 0]), f = p.v.figure, P = p.v.held || f.pos; let z = 0; for (let i = 0; i < f.arm.length; i++) if (f.arm[i] < 0.3 && Math.abs(P[i * 3] - lx) < 2.5 && Math.abs(P[i * 3 + 1] - ly) < 2.5) z = Math.min(z, P[i * 3 + 2]); return b.position.z + p.z + z * p.k; };
+    for (let i = 1; i < N && (near || pose === 'hands'); i++) {
+      const L = C[i - 1], R = C[i], pair = L.tall >= R.tall ? [[L, R, 1], [R, L, -1]] : [[R, L, -1], [L, R, 1]];
+      if (pose === 'hands') { const hy = (high(L, L.v.figure.waist) + high(R, R.v.figure.waist)) / 2 - 11, hx = (X(L) + L.half + X(R) - R.half) / 2; for (const [p, , d] of pair) p.jobs.push({ d, to: [hx - d * 1.6, hy + 4, b.position.z + 2.5], elbow: [0, -0.2, -1], hand: [d * 0.35, -1, 0.15] }); continue; }
+      pair.forEach(([p, q, d], low) => {
+        const f = q.v.figure, over = !low && pose === 'hug'; let to, hand, elbow = [0, -0.35, -1];
+        if (over && N === 2) { const y = high(q, f.joint) - 6.5 * q.k; to = [X(q) + d * (q.half * 0.93), y, b.position.z + q.z - 3.2]; hand = [-d * 0.12, -0.55, 0.8]; }
+        else if (over) { const y = high(q, f.joint) - 3, x = X(q) + d * f.span * q.k * 0.45; to = [x, y, back(q, x, y) - 2.6]; hand = [d * 0.9, -0.35, 0.12]; }
+        else { const y = high(q, f.waist) - 1, x = X(q) + d * q.torso * (N === 2 ? 0.5 : 0.2); to = [x, y, back(q, x, y) - 2.4]; hand = [d, -0.05, 0.3]; elbow = [0, -0.8, -1]; }
+        p.jobs.push({ d, to, hand, elbow, palm: over && N === 2 ? [-d, 0, -0.2] : [0, 0, 1] });
+      });
+    }
+    for (const p of C) if (p.jobs.length) { const v = p.v; v.held = v.figure.pos.slice(); poseArms(v.figure, v.held, v.figure.pos, p.jobs.map((j) => ({ ...j, to: inBody(p, j.to) }))); v.fresh(); }
+    // One oval base under all feet.
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of C) { const s = p.v.body.children[0], q = s.geometry; s.visible = false; q.computeBoundingBox(); x0 = Math.min(x0, X(p) + q.boundingBox.min.x * p.k); x1 = Math.max(x1, X(p) + q.boundingBox.max.x * p.k); z0 = Math.min(z0, b.position.z + p.z + q.boundingBox.min.z * p.k); z1 = Math.max(z1, b.position.z + p.z + q.boundingBox.max.z * p.k); }
+    const foot = new THREE.CylinderGeometry(1, 1.04, 5.12, 128); foot.scale((x1 - x0) / 2, 1, (z1 - z0) / 2 + 1); foot.translate((x0 + x1) / 2, y0 - 2.44, (z0 + z1) / 2); const own = b.children[0].userData.own || b.children[0].material; this.oval = new THREE.Mesh(foot, own); this.oval.name = 'Base'; this.oval.userData.own = own; this.scene.add(this.oval);
   }
-  /** Heads together: how near can the other figure come until head or hair touch? The shorter one stands a little in front. */
-  nearest(o, k, wide) {
-    const front = this.dress.size?.height || (this.dress.sex === 'man' ? 176 : 163), other = o.dress.size?.height || (o.dress.sex === 'man' ? 176 : 163), z0 = (other >= front ? -1 : 1) * 6.5, dy = this.body.position.y - o.body.position.y * k, dz = this.body.position.z - o.body.position.z * k + z0, cell = 1.2, far = new Map(), v = new THREE.Vector3();
-    const cloud = (w, s, y0, zz, sign, put) => { for (const m of [w.head, ...(w.hat || [])]) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i += 2) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrix); put(Math.round((v.y * s + y0) / cell), Math.round((v.z * s + zz) / cell), v.x * s * sign); } } };
-    cloud(this, 1, 0, 0, this.side, (y, z, x) => { const q = y * 1000 + z; if (!(far.get(q) >= x)) far.set(q, x); }); let need = 0; cloud(o, k, dy, dz, -this.side, (y, z, x) => { const a = far.get(y * 1000 + z); if (a !== undefined) need = Math.max(need, a + x); });
-    this.apart = Math.min(wide, Math.max(need - 0.7, wide * 0.52)); return z0;
+  /** How near two people can stand until their heads or hair touch. */
+  nearest(p, q) {
+    const y0 = this.body.position.y, cell = 1.2, far = new Map(), v = new THREE.Vector3(), cloud = (p, sign, put) => { const o = p.v.body.position; for (const m of [p.v.head, ...(p.v.hat || [])]) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i += 2) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrix); put(Math.round(((v.y - o.y) * p.k + y0) / cell), Math.round((v.z - o.z) * p.k / cell), (v.x - o.x) * p.k * sign); } } };
+    cloud(p, 1, (y, z, x) => { const k = y * 1000 + z; if (!(far.get(k) >= x)) far.set(k, x); }); let need = 0; cloud(q, -1, (y, z, x) => { const a = far.get(y * 1000 + z); if (a !== undefined) need = Math.max(need, a + x); }); return need;
   }
   resize() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement.parentElement;
@@ -123,7 +152,7 @@ export class Viewer {
     const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox.clone());
     if (b && this.body) b.union(this.body.geometry.boundingBox.clone().translate(this.body.position));
     if (b && this.locks) { const p = this.res.strands.pos; for (let i = 1; i < p.length; i += 30) if (p[i] > b.max.y) b.max.y = p[i]; }
-    let mid = 0; if (b && this.mate && this.pairUp.visible) { b.union(new THREE.Box3().setFromObject(this.oval)); const h = this.mate.solid; h.computeBoundingBox(); b.union(h.boundingBox.clone().applyMatrix4(new THREE.Matrix4().compose(this.pairUp.position, new THREE.Quaternion(), this.pairUp.scale))); mid = (b.min.x + b.max.x) / 2; }
+    let mid = 0; if (b && this.crew && this.oval) { b.union(new THREE.Box3().setFromObject(this.oval)); for (const p of this.crew) if (p.root) { const h = p.v.solid; h.computeBoundingBox(); b.union(h.boundingBox.clone().applyMatrix4(p.root.matrix)); } mid = (b.min.x + b.max.x) / 2; }
     const y = b ? (b.min.y + b.max.y) / 2 - (this.body ? 8 : 1.6) : 0.6, far = b ? 60 * Math.max(1, (b.max.x - b.min.x) / (this.body ? 32 : 21), (b.max.y - b.min.y) / (this.body ? 27.5 : 26.5)) : 60;
     this.controls.maxDistance = Math.max(130, far * 1.6); this.controls.target.set(mid, y, 0); this.camera.position.set(mid, y + (this.body ? 6 : 1.5), far);
   }
@@ -136,7 +165,7 @@ export class Viewer {
     if (!this.head) return;
     if (this.body) { this.scene.remove(this.body); this.body.geometry.dispose(); this.body.userData.paint.dispose(); this.body = null; }
     if (data && this.dress.on) {
-      const g = new THREE.BufferGeometry(), made = shapeBody(data, this.dress), neck = made.neck; this.figure = made;
+      const g = new THREE.BufferGeometry(), made = shapeBody(data, this.dress), neck = made.neck; this.figure = made; this.held = null;
       g.setAttribute('position', new THREE.BufferAttribute(made.pos, 3)); g.setAttribute('field', new THREE.BufferAttribute(made.field, 4)); g.setAttribute('shoe', new THREE.BufferAttribute(made.part, 1)); g.setAttribute('rest', new THREE.BufferAttribute(made.rest, 4));
       const lay = clothUV(made); g.setAttribute('cloth', new THREE.BufferAttribute(lay.cloth, 4)); g.setAttribute('turn', new THREE.BufferAttribute(lay.turn, 2)); this.fabric = { fabric, front, back };
       g.setIndex(new THREE.BufferAttribute(made.tris, 1)); g.computeVertexNormals();
@@ -390,7 +419,7 @@ export class Viewer {
       if (statue && !m.solid) { m.solid = new THREE.Mesh(m.raised(0.55), this[look]); m.solid.name = 'Raised'; this.body.add(m.solid); }
       if (m.solid) { m.solid.visible = statue; if (statue) m.solid.material = this[look]; }
     }
-    if (this.mate) { this.mate.setLook(look); if (this.oval) this.oval.material = look === 'photo' ? this.oval.userData.own : this[look]; }
+    if (this.crew) { for (const p of this.crew) if (p.root) p.v.setLook(look); if (this.oval) this.oval.material = look === 'photo' ? this.oval.userData.own : this[look]; }
     if (this.teeth) this.teeth.visible = look === 'photo';
     for (const m of this.hat || []) m.material = look === 'photo' ? m.userData.own : this[look];
     if (this.fur) this.fur.visible = look === 'photo'; for (const l of [this.locks, this.beard]) if (l) l.visible = look === 'photo';
@@ -433,14 +462,14 @@ export class Viewer {
         for (let i = 0; i < f.count; i++) {
           const part = sh.getX(i), up = part > 0 && f.getX(i) > 0; if ((part < 0 && part > -2.5) || (part < -2.5 && f.getW(i) > 1.5) || !(up ? fabric[0] : fabric[1])) continue;
           if (part > 0 && Math.max(f.getY(i) + o.sleeve.value, f.getZ(i), o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0) continue;
-          const s = P.getX(i) > 0 ? 1 : 0, w = Math.min(1, Math.max(0, U.getX(i) * 2.5 + 0.5)), arm = up && U.getY(i) > 0.5, name = up ? (arm ? 'arm' + s : 'top') : fabric[2] ? 'tube' : 'leg' + s, u = up && !arm ? L.getX(i) : L.getZ(i), v = up && !arm ? L.getY(i) : L.getW(i), a = A(name, fold(u), v), b = B ? B(name, fold(u), v) : name === 'top' || name === 'tube' ? A(name, again(u), name === 'top' ? 0.17 + Math.abs(v - 0.17) : v) : A(name, fold(u), v);
+          const s = P.getX(i) > 0 ? 1 : 0, w = Math.min(1, Math.max(0, U.getX(i) * 2.5 + 0.5)), arm = up && U.getY(i) > 0.5, name = up ? (arm ? 'arm' + s : 'top') : fabric[2] ? 'tube' : 'leg' + s, u = up && !arm ? L.getX(i) : L.getZ(i), v = up && !arm ? L.getY(i) : L.getW(i), a = A(name, fold(u), v), b = B ? B(name, fold(u), v) : name === 'top' && fabric[3] < 0 ? A(name, again(u), 0.17 + Math.abs(v - 0.17)) : A(name, fold(u), v);
           q.setRGB(...a.map((x, k) => (x * w + b[k] * (1 - w)) / 255), THREE.SRGBColorSpace).toArray(c, i * 3);
         }
       }
       h.setAttribute('color', new THREE.BufferAttribute(c, 3)); const w = new THREE.Mesh(h, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), p = this.body.children[0], b = new THREE.Mesh(p.geometry, p.userData.own || p.material);
       w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); for (const l of this.printed || []) { const t = new THREE.Mesh(l.geometry, l.userData.own); t.name = l.name; w.add(t); } all.add(w);
     }
-    if (this.mate && this.pairUp.visible) { const o = this.mate.group(), drop = []; for (const q of [all, o]) q.traverse((x) => { if (x.name === 'Base') drop.push(x); }); for (const x of drop) x.removeFromParent(); o.position.copy(this.pairUp.position); o.scale.copy(this.pairUp.scale); all.add(o); const b = new THREE.Mesh(this.oval.geometry, this.oval.userData.own); b.name = 'Base'; all.add(b); }
+    if (this.crew && this.oval) { const drop = []; for (const p of this.crew) if (p.root) { const o = p.v.group(); o.position.copy(p.root.position); o.scale.copy(p.root.scale); all.add(o); } all.traverse((x) => { if (x.name === 'Base') drop.push(x); }); for (const x of drop) x.removeFromParent(); const b = new THREE.Mesh(this.oval.geometry, this.oval.userData.own); b.name = 'Base'; all.add(b); }
     return all;
   }
   async glb() {
@@ -450,8 +479,8 @@ export class Viewer {
   }
   /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
   printable(stand, bare) {
-    const parts = [this.solid, ...(this.hat || []).map((h) => h.geometry)].map((g) => g.clone().applyMatrix4(this.head.matrix)), two = !bare && this.mate && this.pairUp.visible;
-    if (two) { const g = this.mate.printable(false, true); g.scale(...this.pairUp.scale.toArray()); g.translate(...this.pairUp.position.toArray()); parts.push(g, this.oval.geometry.clone()); }
+    const parts = [this.solid, ...(this.hat || []).map((h) => h.geometry)].map((g) => g.clone().applyMatrix4(this.head.matrix)), two = !bare && this.crew && this.oval;
+    if (two) { for (const p of this.crew) if (p.root) { const g = p.v.printable(false, true); g.scale(...p.root.scale.toArray()); g.translate(...p.root.position.toArray()); parts.push(g); } parts.push(this.oval.geometry.clone()); }
     if (this.body) for (const m of two || bare ? [this.body] : [this.body, this.body.children[0]]) { const g = m.geometry.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
     if (this.body) for (const m of this.printed || []) { m.thick ??= m.raised(0.85); const g = m.thick.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
     else if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own

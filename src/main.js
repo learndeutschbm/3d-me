@@ -1,7 +1,8 @@
+import { far } from './colour.js';
 import { setting, choose } from './settings.js';
 import { HATS, HATCOLOURS } from './hat.js';
 import { PLACES, FONTS, PLAIN, readLogo } from './print.js';
-import { analyse, loadModels, TRIANGLES } from './detect.js';
+import { analyse, loadModels, people, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
 import { loadBody, natural, TOPS, BOTTOMS, SHOES, CLOTHS } from './figure.js';
 import { measureBody, readBody, readTop } from './measure.js';
@@ -26,9 +27,9 @@ const say = (text, ms) => {
   if (ms) hide = setTimeout(say, ms);
 };
 const screen = (name) => {
-  for (const s of ['capture', 'work', 'result', 'pair', 'duo']) $(s).hidden = s !== name;
-  $('mode').hidden = name !== 'capture' && name !== 'pair';
-  document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === name));
+  for (const s of ['capture', 'work', 'result', 'pair', 'duo', 'party']) $(s).hidden = s !== name;
+  $('mode').hidden = !['capture', 'pair', 'party'].includes(name);
+  document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === (name === 'party' ? party.kind : name)));
   $('share').hidden = name !== 'result'; $('share-app').hidden = name === 'result' || name === 'duo' || name === 'work'; $('set').hidden = name === 'work';
   $('again').hidden = name !== 'result' && name !== 'duo';
   $('install').hidden = installed() || name === 'result' || name === 'duo';
@@ -75,18 +76,20 @@ function thumb(photo, v, size) {
 }
 
 // Checks one photo and stores it. Returns what is wrong with it, or ''.
-// Several people in one photo: tap the one you mean. The photo is kept, so the other one can follow.
-let pairing = false, group = null, front = null; // front: the photo from the front, for the colour and pattern of the top
+// Several people in one photo: tap the one you mean, or make everybody.
+let front = null; // the photo from the front, for the colour and pattern of the top
+const crop = (photo, b, size = 220) => { const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); g.fillStyle = '#d5dcd3'; g.fillRect(0, 0, size, size); g.drawImage(photo, -b.x * size / b.size, -b.y * size / b.size, photo.width * size / b.size, photo.height * size / b.size); return c; };
 function who(photo, all, both) {
   return new Promise((ok) => {
-    const d = $('who'); let choice = null; $('who-both').hidden = !both || all.length !== 2; $('who-both').onclick = () => { choice = 'both'; d.close(); }; $('who-list').replaceChildren(...all.map(({ box: b }, i) => { const q = document.createElement('button'), c = document.createElement('canvas'); c.width = c.height = 220; const g = c.getContext('2d'); g.fillStyle = '#d5dcd3'; g.fillRect(0, 0, 220, 220); g.drawImage(photo, -b.x * 220 / b.size, -b.y * 220 / b.size, photo.width * 220 / b.size, photo.height * 220 / b.size); q.setAttribute('aria-label', `Person ${i + 1} from the left`); q.append(c); q.onclick = () => { choice = i; d.close(); }; return q; }));
+    const d = $('who'); let choice = null; $('who-both').hidden = !both; $('who-both').textContent = all.length === 2 ? 'Both together' : 'Everyone together'; $('who-both').onclick = () => { choice = 'all'; d.close(); };
+    $('who-list').replaceChildren(...all.map(({ box: b }, i) => { const q = document.createElement('button'); q.setAttribute('aria-label', `Person ${i + 1} from the left`); q.append(crop(photo, b)); q.onclick = () => { choice = i; d.close(); }; return q; }));
     d.onclose = () => ok(choice); d.showModal();
   });
 }
-async function accept(slot, photo, live, chosen) {
-  const choose = live || slot.kind === 'back' ? undefined : async (p, all) => { let i = chosen ?? await who(p, all, slot.kind === 'front'); pairing = i === 'both'; if (pairing) i = 0; if (i !== null && slot.kind === 'front') group = { photo, faces: all.length, done: chosen === undefined ? [i] : [...(group?.done || []), i] }; return i; };
-  if (slot.kind === 'front' && chosen === undefined) group = null;
-  const v = await analyse(photo, slot.kind === 'back', choose), problem = check(slot, v);
+let everyone = null;
+async function accept(slot, photo, live, chosen, easy) {
+  const choose = live || slot.kind === 'back' ? undefined : async (p, all) => { const i = chosen ?? await who(p, all, slot.kind === 'front'); if (i === 'all') { everyone = { photo, all }; return null; } return i; };
+  const v = await analyse(photo, slot.kind === 'back', choose), problem = easy && v.lm && Math.abs(v.yaw) <= 45 ? '' : check(slot, v);
   if (problem) return problem;
   if (slot.kind === 'front' && slot.view) { turns.length = 0; reset('depth'); reset('tone'); } // a new front photo may be another person
   if (slot.kind === 'front') front = { photo, at: [v.lm[1][0] / photo.width, -v.lm[1][1] / photo.height], done: false, others: v.others || [] };
@@ -125,8 +128,8 @@ async function add(file) {
     try { photo = await readPhoto(file); } catch { say('This file could not be opened as a photo. Try a JPG or PNG.', 6000); return; }
     await new Promise((r) => setTimeout(r, 30));
     const problem = await accept(slot, photo);
+    if (everyone) { const e = everyone; everyone = null; busy = false; say(''); openParty(e.all.length === 2 ? 'couple' : 'group'); party[party.kind] = []; addFaces(e.photo, e.all); return; }
     if (problem) { say(problem, 9000); return; }
-    if (pairing) { pairing = false; busy = false; draw(); viewer && Object.assign(viewer.dress, { on: false, cloth: null, size: null, long: null, print: null }); await build(); if (!$('result').hidden && group) { viewer.dress.sex = 'woman'; await other(group); } return; }
     say(slot.view.faceWidth < 180 ? 'Added. The face is small here, so come closer if you want more detail.' : '', 5000);
     const next = SLOTS.findIndex((s) => !s.view);
     if (next >= 0) now = next;
@@ -162,7 +165,7 @@ function ask(message, onStep) {
 
 // ---- Building, with a running clock
 const secs = (ms) => (ms / 1000).toFixed(1);
-async function build() {
+async function build(prefix = '') {
   if (busy) return;
   busy = true; say(''); screen('work');
   const t0 = performance.now(), names = Object.keys(STEPS);
@@ -182,7 +185,7 @@ async function build() {
   };
   const tick = () => {
     const now2 = performance.now(), time = 1 - Math.exp(-1.6 * (now2 - last) / (took[step] || 1000)), inside = Math.max(part, time * 0.96), done = took.slice(0, step).reduce((a, b) => a + b, 0) + (took[step] || 0) * inside;
-    best = Math.max(best, Math.min(99, done / whole * 100)); $('clock').textContent = secs(now2 - t0); $('percent').textContent = `${Math.floor(best)}%`; $('fill').style.width = `${best}%`; $('bar').querySelector('.track').setAttribute('aria-valuenow', Math.floor(best)); if ($('doing').textContent !== TALK[step]) $('doing').textContent = TALK[step] || '';
+    best = Math.max(best, Math.min(99, done / whole * 100)); $('clock').textContent = secs(now2 - t0); $('percent').textContent = `${Math.floor(best)}%`; $('fill').style.width = `${best}%`; $('bar').querySelector('.track').setAttribute('aria-valuenow', Math.floor(best)); if (!$('doing').textContent.endsWith(TALK[step] || '!') || !$('doing').textContent.startsWith(typeof prefix === 'string' ? prefix : '')) $('doing').textContent = (typeof prefix === 'string' ? prefix : '') + (TALK[step] || '');
   };
   const timer = setInterval(tick, 100); tick();
   try { making ??= new Making($('maker')); const f = SLOTS[0], q = f.view.mask; making.start(f.big, f.view.lm.slice(0, 468).map((p) => [(p[0] - q.x) / q.size, (Math.abs(p[1]) - q.y) / q.size])); } catch (e) { console.error(e); }
@@ -190,11 +193,11 @@ async function build() {
     const input = SLOTS.filter((s) => s.view).map((s) => ({ ...s.view, mesh: TRIANGLES }));
     const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag, image: t.image }));
     const res = await ask([...input, ...extra], (s, stage, share) => { go(names.indexOf(s)); if (share) part = share; if (stage) try { making?.shape(stage); } catch (e) { console.error(e); } });
-    go(names.length); viewer ??= new Viewer($('three')); viewer.setMate(null); mate = null; // the last step is the finishing
+    go(names.length); viewer ??= new Viewer($('three')); viewer.setGroup(null); crew = null; // the last step is the finishing
     const eyesShut = res.shut < SHUT, ready = await looks(res, 'own', eyesShut ? $('iris').value : null), total = secs(performance.now() - t0);
     spent[names.length] = performance.now() - last; try { localStorage.setItem('steps', JSON.stringify(spent.map((v) => Math.round(Math.max(60, v))))); } catch { /* no storage */ }
     $('percent').textContent = '100%'; $('fill').style.width = '100%'; await new Promise((r) => setTimeout(r, 180)); making?.clear(); screen('result');
-    viewer.dress.hat = SLOTS[0].view?.hat || null; viewer.lean = 0; viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); (saving = (setting('keep') ? autosave() : Promise.resolve()).finally(() => { saving = null; })).then(showMate);
+    viewer.dress.hat = SLOTS[0].view?.hat || null; viewer.lean = 0; viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); (saving = (setting('keep') ? autosave() : Promise.resolve()).finally(() => { saving = null; })).then(showCrew);
     $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (shut) say('Your eyes were closed in the photo, so they were opened. You can switch this off under View.', 8000);
@@ -232,49 +235,73 @@ const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure
 const askName = (old) => new Promise((ok) => { const d = $('naming'), i = $('name-in'); i.value = old; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes' ? i.value.trim() || old : null); d.showModal(); i.select(); });
 let dropped = false; // the head on screen was deleted from the list
 function kept() { const wait = setting('keep') && !dropped; for (const id of ['re-name', 'drop']) $(id).disabled = !mine; $('keep-new').disabled = !mine && wait; $('keep-new').textContent = mine || wait ? 'Copy' : 'Save'; $('kept-as').textContent = mine ? `Saved as “${mine.name}”. Changes are saved too.` : wait ? 'Saving…' : 'This head is not saved yet.'; if (mine) dropped = false; }
-const settings = () => { const { res, ...s } = viewer.snapshot(); return { ...s, mate: mate && { id: mate.id, side: mate.side, close: mate.close } }; };
-// ---- Two people together
-let leans = null; // how the two heads lean in their photo together
-let mate = null; // { id, name, side }
-async function figureOf(e, h) { // a saved head as a figure of its own
-  const box = document.createElement('div'), canvas = document.createElement('canvas'); box.append(canvas); const v = new Viewer(canvas), s = structuredClone(e.set || {}); delete s.hair; delete s.eyesOpen; delete s.mate; Object.assign(v, s, { look: 'photo' }); v.dress = { ...v.dress, sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', ...s.dress, on: true, pose: s.dress?.pose || 0 };
+const settings = () => { const { res, ...s } = viewer.snapshot(); return { ...s, crew }; };
+// ---- Couples and groups
+let crew = null; // { pose, order: [{ id, lean, me }] } from left to right in the picture
+const POSES = { couple: { hug: 'Arm around', lean: 'Heads together', hands: 'Holding hands', side: 'Side by side' }, group: { hug: 'Arms around', hands: 'Holding hands', side: 'In a row', rows: 'Two rows' } }, MOST = { couple: 2, group: 6 };
+const party = { kind: 'couple', couple: [], group: [], pose: { couple: 'hug', group: 'hug' } };
+async function figureOf(e, h) { // a head as a figure of its own
+  const box = document.createElement('div'), canvas = document.createElement('canvas'); box.append(canvas); const v = new Viewer(canvas), s = structuredClone(e.set || {}); for (const k of ['hair', 'eyesOpen', 'mate', 'crew']) delete s[k]; Object.assign(v, s, { look: 'photo' }); v.dress = { ...v.dress, sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', ...s.dress, on: true };
   await v.show(await looks(h.res, e.set?.hair || 'own', e.set?.eyesOpen || null), h.res); return v;
 }
 // The top as it is in the photo of the face, before there are photos of the whole body.
 async function topOfPhoto() {
   if (!front || front.done || viewer.dress.cloth || bodyPhotos.front) return; front.done = true;
-  try { say('Reading the top from your photo…'); await new Promise((r) => setTimeout(r, 40)); const t = await readTop(front.photo, front.at, front.others); if (t) await viewer.setBody({ shirt: t.colour, cloth: { front: t.canvas.toDataURL('image/jpeg', 0.88), back: null, top: true, low: false, tube: false, plain: t.plain } }); } catch (e) { console.error(e); } say('');
+  try { say('Reading the top from your photo…'); await new Promise((r) => setTimeout(r, 40)); const t = await readTop(front.photo, front.at, front.others); const rgb = (c) => (typeof c === 'string' ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c), isHair = t && viewer.res.look?.hair && far(rgb(t.colour), rgb(viewer.res.look.hair)) < 16; if (t) await viewer.setBody(isHair ? { shirt: t.colour } : { shirt: t.colour, cloth: { front: t.canvas.toDataURL('image/jpeg', 0.88), back: null, top: true, low: false, tube: false, plain: t.plain } }); } catch (e) { console.error(e); } say('');
 }
-async function join(e, side = 1, close = null, h = null) {
-  h ??= await loadHead(e.id); if (!h) throw new Error('missing');
-  const v = await figureOf(e, h); if (!viewer.dress.on) await viewer.setBody({ on: true }); viewer.setMate(null); viewer.setMate(v, side, close); mate = { id: e.id, name: e.name, side, close }; viewer.home(); syncBody(); showMate();
+/** Everybody on one base. list: from left to right, { me } for the figure on screen or { id, lean, e, h } for the others. */
+async function together(list, pose) {
+  if (!viewer.dress.on) await viewer.setBody({ on: true }); const order = [];
+  for (const [i, p] of list.entries()) { if (p.me) { order.push('me'); continue; } say(`Placing person ${i + 1} of ${list.length}…`); await new Promise((r) => setTimeout(r, 30)); const e = p.e || (await listHeads()).find((x) => x.id === p.id), h = p.h || (e && await loadHead(e.id)); if (!h) continue; order.push({ v: await figureOf(e, h), lean: p.lean || 0 }); }
+  crew = { pose, order: list.map((p) => ({ id: p.me ? null : p.id, me: !!p.me, lean: p.lean || 0 })) }; viewer.setGroup(order, pose, list.find((p) => p.me)?.lean || 0); viewer.home(); await syncBody(); fit(); showCrew(); say('');
 }
-const part = () => { viewer?.setMate(null); mate = null; showMate(); };
-async function showMate() {
-  if (!viewer) return; const all = (await listHeads().catch(() => [])).filter((e) => e.id !== mine?.id);
-  document.querySelectorAll('[data-near]').forEach((b) => b.setAttribute('aria-pressed', !!mate?.close === (b.dataset.near === '1')));
-  $('mate-now').hidden = !mate; $('mate-name').textContent = mate ? `Together with “${mate.name}”` : ''; const left = group && group.faces > group.done.length && !mate; $('mate-photo').hidden = !left;
-  $('mate-none').hidden = !!mate || !!all.length || left; $('mate-list').replaceChildren(...all.map((e) => { const b = document.createElement('button'), i = document.createElement('img'); i.src = e.thumb; i.alt = ''; b.append(i, e.name); b.setAttribute('aria-pressed', mate?.id === e.id); b.onclick = async () => { if (busy) return; busy = true; $('mate-say').textContent = 'Putting them together…'; try { await new Promise((r) => setTimeout(r, 30)); await join(e, mate?.side || 1); $('mate-say').textContent = ''; } catch (x) { console.error(x); $('mate-say').textContent = 'That did not work. Try again.'; } finally { busy = false; } touched(); }; return b; }));
+const apart = () => { viewer?.setGroup(null); crew = null; showCrew(); };
+function showCrew() {
+  $('mates').hidden = !crew; if (!crew) return; $('mates').open = true; const kind = crew.order.length === 2 ? 'couple' : 'group';
+  chips($('stance'), 'stance', POSES[kind], (k) => { if (busy) return; crew.pose = k; viewer.setGroup(crewNow(), k, crew.order.find((p) => p.me).lean); viewer.home(); press('stance', k); fit(); touched(); }); press('stance', crew.pose);
 }
+const crewNow = () => viewer.crew.map((p) => (p.root ? { v: p.v, lean: p.lean } : 'me'));
+$('mate-off').onclick = () => { if (busy) return; apart(); viewer.home(); fit(); touched(); };
+$('mate-swap').onclick = () => { if (busy || !crew) return; crew.order.reverse(); for (const p of crew.order) p.lean *= -1; const now2 = viewer.crew.map((p) => (p.root ? { v: p.v, lean: -p.lean } : 'me')).reverse(); viewer.setGroup(now2, crew.pose, crew.order.find((p) => p.me).lean); viewer.home(); touched(); };
 $('who-stop').onclick = () => $('who').close();
-$('mate-off').onclick = () => { if (busy) return; part(); viewer.home(); touched(); };
-document.querySelectorAll('[data-near]').forEach((b) => b.onclick = () => { if (busy || !mate) return; mate.close = b.dataset.near === '1' ? leans || [mate.side * 11, mate.side * -11] : null; viewer.setMate(viewer.mate, mate.side, mate.close); viewer.home(); showMate(); touched(); });
-$('mate-swap').onclick = () => { if (busy || !mate) return; mate.side *= -1; if (mate.close) mate.close = mate.close.map((v) => -v); leans = null; viewer.setMate(viewer.mate, mate.side, mate.close); viewer.home(); touched(); };
-// The other person in the same photo: built next, then both stand together.
-$('mate-photo').onclick = () => { if (!busy && group) other(group); };
-async function other(g) {
-  const i = [...Array(g.faces).keys()].find((k) => !g.done.includes(k)), was = g.done.at(-1), sex = viewer.dress.sex, lean1 = SLOTS[0].view?.lean || 0;
-  if (!viewer.dress.on) await wear({ on: true, sex }); await topOfPhoto(); await syncBody(); while (saving) await saving; // the first one gets a body and the top from the photo
-  const first = mine ? { ...mine, set: settings() } : { id: null, name: 'the first person', set: settings() }, data = { res: viewer.snapshot().res }; if (mine) await renameHead(first).catch(() => {});
-  busy = true; try { for (const s of SLOTS) { s.view = null; s.thumb = s.big = ''; } turns.length = 0; now = 0; const wrong = await accept(SLOTS[0], g.photo, false, i); if (wrong) { say(wrong, 6000); return; } } catch (e) { console.error(e); say('That did not work. Try again.', 5000); return; } finally { busy = false; draw(); }
-  Object.assign(viewer.dress, { on: true, sex: sex === 'man' ? 'woman' : 'man', size: null, cloth: null, long: null, print: null, skin: null, pose: 0, arms: 0, bottom: 'trousers', top: 'long', footwear: 'shoes' }); part(); bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
-  await build(); if ($('result').hidden) return; busy = true;
-  try {
-    await topOfPhoto(); const side = was < i ? -1 : 1, lean2 = SLOTS[0].view.lean, inward = (v, s) => Math.max(-24, Math.min(24, v * s > 0 ? v : v * 0.4)); // both lean as in the photo; away from each other only a little
-    leans = [inward(lean2, side), inward(lean1, -side)]; say('Putting both together…'); await join(first, side, leans, data); say('Both are together now, as in your photo. Tap Man or Woman under Body if one is wrong.', 9000);
-  } catch (e) { console.error(e); say('Both are built, but putting them together did not work. Try it under Body.', 7000); } finally { busy = false; }
-  touched();
+
+// The screen on which a couple or a group is put together.
+function openParty(kind) { party.kind = kind; screen('party'); drawParty(); }
+async function drawParty() {
+  const k = party.kind, list = party[k], few = list.length < 2, many = list.length > MOST[k];
+  $('party-title').textContent = k === 'couple' ? 'Make a couple' : 'Make a group'; $('party-text').textContent = k === 'couple' ? 'Add one photo of both together, or a photo of each person.' : `Add one photo of everybody, or several photos. Up to ${MOST.group} people.`;
+  $('party-list').replaceChildren(...list.map((c, i) => {
+    const card = document.createElement('div'), pic = document.createElement('div'), sex = document.createElement('div'), row = document.createElement('label'), tall = document.createElement('input'), foot = document.createElement('div'), left = document.createElement('button'), off = document.createElement('button'); card.className = 'person'; pic.className = 'pic'; pic.style.backgroundImage = `url(${c.thumb})`; pic.setAttribute('role', 'img'); pic.setAttribute('aria-label', `Person ${i + 1} from the left`);
+    sex.className = 'looks two'; for (const [s, t] of [['man', 'Man'], ['woman', 'Woman']]) { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', c.sex === s); b.onclick = () => { c.sex = s; drawParty(); }; sex.append(b); }
+    row.className = 'row'; row.append('Height (cm)', tall); Object.assign(tall, { type: 'number', inputMode: 'decimal', min: 120, max: 215, className: 'num', value: c.tall || '', placeholder: c.sex === 'man' ? 176 : 163 }); tall.onchange = () => { const v = +tall.value; c.tall = v >= 120 && v <= 215 ? v : null; if (tall.value && !c.tall) say('Enter a height from 120 to 215 cm.', 4000); drawParty(); };
+    foot.className = 'pair-foot'; left.textContent = '◀'; left.setAttribute('aria-label', 'Move to the left'); left.disabled = !i; left.onclick = () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; drawParty(); }; off.textContent = 'Remove'; off.onclick = () => { list.splice(i, 1); drawParty(); }; foot.append(left, off); card.append(pic, sex, row, foot); return card; }));
+  chips($('party-pose'), 'partyPose', POSES[k], (p) => { party.pose[k] = p; press('partyPose', p); }); press('partyPose', party.pose[k]);
+  $('party-go').disabled = few || many; $('party-go').textContent = k === 'couple' ? 'Build the couple' : `Build the group${list.length ? ` (${list.length})` : ''}`; $('party-note').textContent = many ? `Remove ${list.length - MOST[k]}: a ${k} has at most ${MOST[k]} people.` : few ? (list.length ? 'One more person is needed.' : '') : 'Check Man or Woman for each person. Left and right are as in the picture.'; $('party-set').hidden = !list.length;
+  const saved = (await listHeads().catch(() => [])).filter((e) => !list.some((c) => c.id === e.id)); $('party-saved').hidden = !saved.length; $('party-heads').replaceChildren(...saved.map((e) => { const b = document.createElement('button'), i = document.createElement('img'); i.src = e.thumb; i.alt = ''; b.append(i, e.name); b.onclick = () => { list.push({ id: e.id, e, thumb: e.thumb, sex: e.set?.dress?.sex || 'man', tall: e.set?.dress?.size?.height ? Math.round(e.set.dress.size.height) : null }); drawParty(); }; return b; }));
 }
+function addFaces(photo, all) {
+  const list = party[party.kind]; for (const [i, q] of all.entries()) list.push({ photo, face: i, faces: all.length, thumb: crop(photo, q.box, 300).toDataURL('image/jpeg', 0.85), sex: party.kind === 'couple' && list.length === 1 ? (list[0].sex === 'man' ? 'woman' : 'man') : 'man', tall: null }); drawParty();
+}
+$('party-file').onchange = async (ev) => {
+  const files = [...ev.target.files]; ev.target.value = ''; if (!files.length || busy) return; busy = true; say('Looking for people…');
+  try { for (const file of files) { let photo; try { photo = await readPhoto(file); } catch { say('This file could not be opened as a photo. Try a JPG or PNG.', 6000); continue; } await new Promise((r) => setTimeout(r, 30)); const all = await people(photo); if (!all.length) { say('No face found. Try a closer, brighter photo.', 6000); continue; } addFaces(photo, all); say(''); } } catch (e) { console.error(e); say('The photo could not be checked. Try again.', 6000); } finally { busy = false; }
+};
+$('party-go').onclick = async () => {
+  if (busy) return; const list = party[party.kind], pose = party.pose[party.kind], made = []; viewer ??= new Viewer($('three')); apart(); const shots = list.filter((c) => c.photo).length; let n = 0, last = null;
+  try {
+    for (const c of list) {
+      if (!c.photo) { const h = await loadHead(c.id); if (!h) throw new Error('missing'); const e = structuredClone(c.e); e.set = { ...e.set, dress: { ...e.set?.dress, sex: c.sex, size: c.tall && c.tall !== Math.round(e.set?.dress?.size?.height || 0) ? { height: c.tall } : e.set?.dress?.size || null } }; made.push({ id: c.id, e, h, lean: 0 }); continue; }
+      n++; busy = true; let wrong; try { for (const s of SLOTS) { s.view = null; s.thumb = s.big = ''; } turns.length = 0; now = 0; wrong = await accept(SLOTS[0], c.photo, false, c.face, true); } finally { busy = false; draw(); }
+      if (wrong) { screen('party'); drawParty(); say(`Person ${list.indexOf(c) + 1}: ${wrong}`, 9000); return; }
+      Object.assign(viewer.dress, { on: true, sex: c.sex, size: c.tall ? { height: c.tall } : null, cloth: null, long: null, print: null, skin: null, pose: 0, arms: 0, build: 1, bottom: 'trousers', top: 'long', footwear: 'shoes', shirt: '#3f5f8f', trousers: '#2c303a', shoes: '#2a1d17' }); viewer.look = 'photo'; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
+      await build(`Person ${n} of ${shots}. `); if ($('result').hidden) return; await topOfPhoto(); while (saving) await saving; if (mine) await renameHead({ ...mine, set: settings(), thumb: viewer.thumb() }).then(() => { mine.set = settings(); }).catch(() => {});
+      last = { id: mine?.id || null, e: { ...(mine || { name: 'Person' }), set: settings() }, h: { res: viewer.snapshot().res }, lean: SLOTS[0].view?.lean || 0 }; made.push(last);
+    }
+    if (!last) { const c = made[0]; screen('result'); await reopen(c.e, true); if (!viewer.dress.on || c.e.set?.dress) await viewer.setBody({ ...c.e.set?.dress, on: true }); last = c; }
+    busy = true; await together(made.map((p) => (p === last ? { ...p, me: true } : p)), pose); document.querySelector('[data-tab=body]').click(); say(list.length === 2 ? 'Your couple is ready.' : 'Your group is ready.', 5000);
+  } catch (e) { console.error(e); screen('party'); drawParty(); say('This did not work. Try again, or use other photos.', 8000); return; } finally { busy = false; }
+  touched();
+};
 const LAST = 6; // heads without a name of their own that are kept
 async function shelf() {
   const all = await listHeads().catch(() => []);
@@ -294,14 +321,15 @@ async function remove(e) {
   if (mine?.id === e.id) { mine = null; kept(); }
   say(`“${e.name}” is deleted.`, 3500); shelf(); return true;
 }
-async function reopen(e) {
+async function reopen(e, alone) {
   if (busy) return;
   busy = true; say('Opening…');
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
-    screen('result'); viewer ??= new Viewer($('three')); viewer.setMate(null); viewer.dress.on = false;
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; delete s.mate; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, hat: null, ...s.dress }); viewer.lean = 0; const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
-    await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; group = null; mate = null; kept(); sync(); fit(); const w = e.set?.mate; if (w) { const o = (await listHeads()).find((x) => x.id === w.id); if (o) await join(o, w.side, w.close).catch(console.error); } showMate();
+    screen('result'); viewer ??= new Viewer($('three')); viewer.setGroup(null); crew = null; viewer.dress.on = false;
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; delete s.mate; delete s.crew; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, hat: null, ...s.dress }); viewer.lean = 0; const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
+    await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; kept(); sync(); fit(); const w = e.set?.crew || (e.set?.mate && { pose: e.set.mate.close ? 'hug' : 'side', order: e.set.mate.side > 0 ? [{ me: true, lean: e.set.mate.close?.[0] }, { id: e.set.mate.id, lean: e.set.mate.close?.[1] }] : [{ id: e.set.mate.id, lean: e.set.mate.close?.[1] }, { me: true, lean: e.set.mate.close?.[0] }] });
+    if (w && !alone) { const have = new Set((await listHeads()).map((x) => x.id)), left = w.order.filter((p) => p.me || have.has(p.id)); if (left.length > 1) await together(left, w.pose).catch(console.error); if (left.length < w.order.length) say('Somebody of this group was deleted.', 5000); } showCrew();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
 }
@@ -310,7 +338,7 @@ async function store(name, own) {
   try {
     await keepHead(e, { res: viewer.snapshot().res }); navigator.storage?.persist?.().catch(() => {});
     mine = e; kept();
-    for (const o of (await listHeads()).filter((x) => x.own === false).slice(LAST)) await dropHead(o.id);
+    const all = await listHeads(), used = new Set(all.flatMap((x) => (x.set?.crew?.order || []).map((p) => p.id))); for (const o of all.filter((x) => x.own === false).slice(LAST)) if (!used.has(o.id)) await dropHead(o.id); // members of a group stay
     shelf(); return true;
   } catch (x) { console.error(x); $('kept-as').textContent = 'This head is not saved.'; say(x?.name === 'QuotaExceededError' ? 'No space left on this device. Delete an old head to save this one.' : 'This head could not be saved on this device.', 7000); return false; }
 }
@@ -545,11 +573,11 @@ $('install').onclick = async () => {
 };
 
 for (const id of ['cam', 'gal']) $(id).onchange = (e) => { add(e.target.files[0]); e.target.value = ''; };
-$('build').onclick = build;
+$('build').onclick = () => build();
 $('live').onclick = live;
 if (!cameraSupported()) { $('live').hidden = true; $('plain').hidden = false; }
 $('again').onclick = () => { say(''); const two = !$('duo').hidden; screen(two ? 'pair' : 'capture'); if (!two) draw(); };
-document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { say(''); screen(b.dataset.mode); });
+document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { if (busy) return; say(''); const k = b.dataset.mode; if (k === 'couple' || k === 'group') openParty(k); else screen(k); });
 const pair = setupPair({ say, screen, ask, readPhoto, thumb, save: saveFile });
 $('spin').onchange = (e) => { viewer.controls.autoRotate = e.target.checked; };
 $('glb').onclick = () => saveFile($('glb'), () => viewer.glb(), '3d-me.glb');

@@ -156,7 +156,7 @@ function refine(D, p, shown, nb, body, o) {
     const rn = normals(rest, T, n), now = normals(P, T, n);
     for (let i = 0; i < n; i++) { const on = smooth(0.3, 0.75, arm[i]); if (!on || along[i] > 0) continue; const h = muscle(along[i], rn[i * 3 + 2], (rn[i * 3] * (Math.sign(rest[i * 3]) || 1) + rn[i * 3 + 1]) * 0.707) * o.arms * on * body * (0.75 + 0.25 * Math.min(1, bare[i])); for (let k = 0; k < 3; k++) P[i * 3 + k] += now[i * 3 + k] * h; }
   }
-  return { P, F, A, T, K: new Array(n).fill(1), n, arm };
+  return { P, F, A, T, K: new Array(n).fill(1), n, arm, along };
 }
 const lineOf = (slices) => (side, u) => { const s = slices[side], q = Math.max(0, Math.min(s.length - 1.001, u * (s.length - 1))), i = q | 0, t = q - i, r = {}; for (const k in s[i]) r[k] = s[i][k] * (1 - t) + s[i + 1][k] * t; return r; };
 
@@ -313,5 +313,25 @@ export function shapeBody(D, d) {
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2], x = P[i * 3] - neck[0], z = P[i * 3 + 2] - neck[2] - 0.2, r = Math.hypot(x, z); if (h > 0.03 || h < -0.6 || fine.arm[i] > 0.1 || z > 0 || r < 0.5) continue; const t = smooth(-0.6, -0.12, h), more = Math.max(0, 6.2 - r) * t; P[i * 3] += x / r * more; P[i * 3 + 2] += z / r * more; }
   // The stump of the neck hides inside the neck of the head.
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2]; if (h > 0 && fine.arm[i] < 0.1) { const t = Math.min(1, h / 0.22), q = 1 - 0.68 * t * t * (3 - 2 * t); P[i * 3] = neck[0] + (P[i * 3] - neck[0]) * q; P[i * 3 + 2] = neck[2] + 0.9 + (P[i * 3 + 2] - neck[2] - 0.9) * q; A[i * 4 + 3] *= 0.3; if (h > 0.1) P[i * 3 + 1] -= 1.2 * t * body; } }
-  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, joint: Y(m.shoulderY) * body + lift, knee: Y(m.kneeY) * body + lift, span: m.shoulderX * wide * body };
+  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, along: fine.along, waist: Y((m.hipY + m.shoulderY * 0.55) / 1.55) * body + lift, joint: Y(m.shoulderY) * body + lift, knee: Y(m.kneeY) * body + lift, span: m.shoulderX * wide * body };
+}
+
+/** Puts an arm somewhere else, such as round a shoulder. base: points of the figure as it stood; out gets the new ones.
+ *  jobs: { d: which arm (1 = the person's left), to: place of the wrist, elbow: direction in which the elbow goes, hand: direction of the fingers, palm: where the palm looks } in the figure's own centimetres. */
+export function poseArms(made, base, out, jobs) {
+  const { arm, along, joint, span } = made, n = arm.length, V = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(...a), one = (a) => { const l = len(a) || 1; return a.map((v) => v / l); };
+  const quat = (a, b) => { const c = cross(a, b), w = 1 + dot3(a, b); if (w < 1e-4) return [0, 0, 1, 0]; const l = Math.hypot(...c, w); return [c[0] / l, c[1] / l, c[2] / l, w / l]; }, mul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]], inv = (q) => [-q[0], -q[1], -q[2], q[3]], turn = (q, v) => { const u = [q[0], q[1], q[2]], t = cross(u, v).map((x) => x * 2); return add(add(v, t, q[3]), cross(u, t)); }, part = (q, w) => { if (w >= 1) return q; const s = q[3] < 0 ? -1 : 1, a = Math.acos(Math.min(1, q[3] * s)) * w, l = Math.hypot(q[0], q[1], q[2]) || 1, k = Math.sin(a) * s / l; return [q[0] * k, q[1] * k, q[2] * k, Math.cos(a)]; };
+  out.set(base);
+  for (const { d, to, elbow, hand, palm } of jobs) {
+    const mean = (s, w) => { const c = [0, 0, 0]; let k = 0; for (let i = 0; i < n; i++) if (arm[i] > 0.55 && base[i * 3] * d > 0 && Math.abs(along[i] - s) < w) { for (let q = 0; q < 3; q++) c[q] += base[i * 3 + q]; k++; } return c.map((v) => v / (k || 1)); };
+    const up = mean(-4.9, 0.3), S = [span * d, joint, up[2]], E = mean(-2.6, 0.2), W = mean(0, 0.15), H = mean(1.2, 0.4), a = len(V(E, S)), b = len(V(W, E)); let T = to.slice(), far = V(T, S), l = len(far); const most = (a + b) * 0.985, least = Math.abs(a - b) * 1.1 + 2; if (l > most || l < least) { T = add(S, one(far), l > most ? most : least); far = V(T, S); l = len(far); }
+    const dir = one(far), k = (a * a - b * b + l * l) / (2 * l), h = Math.sqrt(Math.max(0, a * a - k * k)), pole = one(add(elbow, dir, -dot3(elbow, dir))), E2 = add(add(S, dir, k), pole, h);
+    const R1 = quat(one(V(E, S)), one(V(E2, S))), f1 = turn(inv(R1), one(V(T, E2))), R2 = quat(one(V(W, E)), f1); let R3 = [0, 0, 0, 1];
+    { const back = (v) => turn(inv(R2), turn(inv(R1), v)), h0 = one(V(H, W)), h1 = back(one(hand)), q = quat(h0, h1); let p0 = [-d, 0, 0]; p0 = one(add(p0, h0, -dot3(p0, h0))); const p1 = turn(q, p0); let p2 = back(palm || [-d, 0, 0]); p2 = one(add(p2, h1, -dot3(p2, h1))); const tw = quat(p1, p2); R3 = mul(tw, q); }
+    // The hand turns mostly in the forearm, as a real one does.
+    for (let i = 0; i < n; i++) {
+      const s = along[i]; if (arm[i] <= 0.02 || base[i * 3] * d <= 0) continue; let p = [base[i * 3], base[i * 3 + 1], base[i * 3 + 2]];
+      const w3 = smooth(-0.35, 0.3, s), w2 = smooth(-3.05, -2.15, s), w1 = smooth(0.12, 0.86, arm[i]); if (w3) p = add(W, turn(part(R3, w3), V(p, W))); if (w2) p = add(E, turn(part(R2, w2), V(p, E))); if (w1) p = add(S, turn(part(R1, w1), V(p, S))); for (let q = 0; q < 3; q++) out[i * 3 + q] = p[q];
+    }
+  }
 }

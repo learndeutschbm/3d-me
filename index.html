@@ -14,7 +14,18 @@
 <body>
   <header><h1>3D Me</h1><div><button id="install" hidden>Install</button><button id="share" hidden>Share</button><button id="share-app">Share app</button><button id="set" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button><button id="again" hidden>Back</button></div></header>
   <main>
-    <div id="mode" class="looks" role="tablist"><button role="tab" data-mode="capture" aria-selected="true">My 3D head</button><button role="tab" data-mode="pair" aria-selected="false">Two people</button></div>
+    <div id="mode" class="looks" role="tablist"><button role="tab" data-mode="capture" aria-selected="true">One person</button><button role="tab" data-mode="couple" aria-selected="false">Couple</button><button role="tab" data-mode="group" aria-selected="false">Group</button><button role="tab" data-mode="pair" aria-selected="false">Compare</button></div>
+    <section id="party" hidden>
+      <h2 id="party-title">Make a couple</h2>
+      <p id="party-text"></p>
+      <div id="party-list"></div>
+      <label class="btn">Add photo<input id="party-file" type="file" accept="image/*" multiple></label>
+      <div id="party-saved" hidden><p class="small">Or add somebody you saved</p><div id="party-heads" class="head-picks"></div></div>
+      <div id="party-set" hidden><p class="small">Posture</p><div class="chips" id="party-pose" role="group" aria-label="Posture"></div></div>
+      <button class="btn main" id="party-go" disabled>Build the couple</button>
+      <p class="note" id="party-note" role="status"></p>
+      <p class="note">Use photos of people who agreed to it. Everything stays on this device.</p>
+    </section>
     <section id="pair" hidden>
       <h2>Compare two faces, or imagine a child</h2>
       <p>Add one front photo of each person. Same light and a relaxed face work best.</p>
@@ -96,16 +107,14 @@
           <label class="row">Spin<input id="spin" type="checkbox"></label>
         </div>
         <div data-page="body" hidden>
+          <details id="mates" hidden><summary>Together</summary>
+            <p class="small">Posture</p><div class="chips" id="stance" role="group" aria-label="Posture"></div>
+            <div class="actions"><button class="btn" id="mate-swap">Swap sides</button><button class="btn" id="mate-off">Show only one person</button></div>
+          </details>
           <div class="looks" role="group" aria-label="Figure"><button data-figure="head" aria-pressed="true">Head only</button><button data-figure="man" aria-pressed="false">Man</button><button data-figure="woman" aria-pressed="false">Woman</button></div>
           <p class="small">Hair</p>
           <div class="chips" id="styles" role="group" aria-label="Hair style"></div>
           <p class="small">Hat</p><div class="chips" id="hats" role="group" aria-label="Hat"></div>
-          <details id="mates"><summary>Two people together</summary>
-            <button class="btn main" id="mate-photo" hidden>Make the other person in the photo</button>
-            <p class="note left" id="mate-none">Build a second person first. Then you can put both on one base.</p>
-            <div id="mate-now" hidden><b id="mate-name"></b><div class="looks" role="group" aria-label="How they stand"><button data-near="1">Heads together</button><button data-near="0">Side by side</button></div><div class="actions"><button class="btn" id="mate-swap">Swap sides</button><button class="btn" id="mate-off">Take apart</button></div></div>
-            <div id="mate-list"></div><p id="mate-say" role="status"></p>
-          </details>
           <div id="dress" hidden>
             <p class="small">Body from photos</p>
             <p class="note left">Whole body in the picture, standing straight, arms a little away from the body. Close-fitting clothes measure best. Clothes and colours are read too.</p>

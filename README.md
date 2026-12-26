@@ -10,7 +10,7 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Share button for a picture or the 3D model, a Share app button, and settings: light or dark, camera, picture quality, print units, saving.
 - Body photos (front, side, back) give sizes, and also the kind and colour of top, lower part, border and shoes.
 - The real cloth from the photos (patterns, logos, zips) is laid on the figure; a longer top such as a jacket keeps its length.
-- Two people in one photo: tap one, or build both and stand them together on one base, heads leaning as in the photo.
+- Couple and Group tabs: up to 6 people from one photo, several photos or saved heads, on one base, with postures (arm around, heads together, holding hands, side by side, two rows).
 - Hair hidden by a hat or another head is filled in; hats become 3D hats; teeth keep their place and colour; eyes look straight ahead.
 - Runs fully in the browser. Photos are never uploaded, and `vercel.json` blocks requests to other sites.
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.

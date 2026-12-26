@@ -111,7 +111,7 @@ export const GLSL = `
   vec3 clothAt(bool up, bool left){
     float f = smoothstep(-0.2, 0.2, vTurn.x); vec2 p = vec2(fold(vCloth.x), vCloth.y), q = vec2(fold(vCloth.z), vCloth.w); vec3 a = piece(sheetA, up, left, p, q, vTurn.y), b;
     if (fabric.w > 0.5) b = piece(sheetB, up, left, p, q, vTurn.y);
-    else { p = vec2(again(vCloth.x), 0.17 + abs(vCloth.y - 0.17)); if (!up && fabric.z > 0.5) q.x = again(vCloth.z); if (fabric.w < -0.5 && up) soft = 2.0; b = piece(sheetA, up, left, p, q, vTurn.y); soft = 1.0; } // no photo from behind: the side of the front goes on
+    else { if (fabric.w < -0.5 && up) { p = vec2(again(vCloth.x), 0.17 + abs(vCloth.y - 0.17)); soft = 2.0; } b = piece(sheetA, up, left, p, q, vTurn.y); soft = 1.0; } // no photo from behind: plain cloth goes on softly from the side, a pattern is the same as in front
     return mix(b, a, f); }`;
 export const fold = (u) => { const a = Math.abs(u); return Math.sign(u) * (a > 0.88 ? 1.76 - a : a); }, again = (u) => -0.88 + Math.abs((Math.min(1.6, Math.abs(u)) + 0.02) % 0.56 - 0.28);
 /** The same sheet for reading colours without a graphics card (3D file with colours). */
