@@ -244,7 +244,7 @@ async function reopen(e) {
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
     screen('result'); viewer ??= new Viewer($('three'));
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; drawBody(); $('body-say').textContent = '';
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
     await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; kept(); sync(); fit();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
@@ -313,7 +313,7 @@ document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () =
   const f = b.dataset.figure, d = viewer.dress; if (f === 'head') return wear({ on: false });
   const other = d.sex !== f, seen = other && bodyPhotos.front && d.size;
   await wear({ on: true, sex: f, size: other ? d.size && { height: d.size.height } : d.size, ...(other && f === 'man' ? { ...(d.footwear === 'heels' ? { footwear: 'shoes' } : {}), ...(/skirt|maxi|saree/.test(d.bottom) ? wrap('trousers') : {}) } : {}) });
-  if (seen) await remeasure(d.size?.height);
+  if (seen) await remeasure(d.size?.height, true);
 });
 for (const kind of ['build', 'pose', 'arms']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => wear({ [kind]: +b.dataset[kind], ...(kind === 'build' && viewer.dress.size ? { size: { height: viewer.dress.size.height } } : {}) }));
 document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { const k = i.dataset.cloth; viewer.dress[k] = i.value; viewer.body?.userData.own[k === 'skin' ? 'bare' : k].value.set(i.value); });
@@ -321,7 +321,7 @@ document.querySelectorAll('[data-move]').forEach((b) => b.onclick = () => viewer
 const resize = (k, v) => { const d = viewer.dress, s = { ...(d.size || {}) }; if (v) s[k] = v; else delete s[k]; wear({ size: s }); };
 $('tall').onchange = () => { const v = +$('tall').value; if (v >= 120 && v <= 215) { const s = viewer.dress.size; if (s?.levels && bodyPhotos.front) remeasure(v); else resize('height', v); } else say('Enter a height from 120 to 215 cm.', 4000); };
 document.querySelectorAll('[data-size]').forEach((i) => i.onchange = () => { const v = +i.value; if (!i.value) resize(i.dataset.size, null); else if (v >= +i.min && v <= +i.max) resize(i.dataset.size, v); else say(`Enter a size from ${i.min} to ${i.max} cm.`, 4000); });
-$('size-reset').onclick = () => { bodyPhotos = {}; drawBody(); $('body-say').textContent = ''; wear({ size: null }); };
+$('size-reset').onclick = () => { bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = ''; wear({ size: null }); };
 // Names and logos
 const print = async (change, look) => { try { await viewer.setPrint({ ...PLAIN, ...viewer.dress.print, ...change }); } catch (e) { console.error(e); say('That did not work. Try again.', 4000); } syncPrint(); if (look) viewer.face(look === 'back'); fit(); touched(); };
 for (const [kind, key, list] of [['text-at', 'textAt', PLACES], ['font', 'font', FONTS], ['logo-at', 'logoAt', PLACES]]) chips(document.querySelector(`[data-kind=${kind}]`), 'print' + key, list, (k) => print({ [key]: k }, key === 'font' ? null : k));
@@ -356,21 +356,39 @@ function drawBody() {
     const b = document.createElement('b'); b.textContent = name + (p ? ' ✓' : ''); card.append(pic, b, pick('Camera', true), pick('Gallery', false)); return card;
   }));
 }
+// How far the reading is, in percent. Each step is shown before the phone starts on it.
+const reading = async (n, text) => { $('body-bar').hidden = false; $('body-fill').style.transform = `scaleX(${n / 100})`; $('body-now').textContent = Math.round(n) + '%'; $('body-doing').textContent = text; if (!document.hidden) await new Promise((r) => { const t = setTimeout(r, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r(); }, 0)); }); };
+const readOver = () => { $('body-bar').hidden = true; };
 async function addBody(k, file) {
   if (!file || busy) return;
-  busy = true; $('body-say').textContent = 'Looking for the body…';
+  busy = true; $('body-say').textContent = ''; $('body-fill').style.transform = 'scaleX(0)';
+  const fault = (t) => { readOver(); $('body-say').textContent = t; };
   try {
-    let photo; try { photo = await readPhoto(file); } catch { $('body-say').textContent = 'This file could not be opened as a photo.'; return; }
-    const r = await readBody(photo, k); if (r.error) { $('body-say').textContent = r.error; return; }
-    bodyPhotos[k] = r; drawBody(); busy = false; await remeasure(+$('tall').value || null);
-  } catch (e) { console.error(e); $('body-say').textContent = 'That did not work. Try another photo.'; } finally { busy = false; }
+    await reading(5, 'Opening the photo');
+    let photo; try { photo = await readPhoto(file); } catch { return fault('This file could not be opened as a photo.'); }
+    const r = await readBody(photo, k, reading); if (r.error) return fault(r.error);
+    bodyPhotos[k] = r; drawBody();
+    if (!bodyPhotos.front) return fault('Saved. Now add the front photo.');
+    await remeasure(+$('tall').value || null, true);
+  } catch (e) { console.error(e); fault('That did not work. Try another photo.'); } finally { busy = false; }
 }
-async function remeasure(height) {
-  if (!bodyPhotos.front) { $('body-say').textContent = 'Saved. Now add the front photo.'; return; }
-  const D = await loadBody(), d = viewer.dress, m = measureBody(bodyPhotos, height || natural(D, d).height, natural(D, { ...d, size: { height } }), viewer.own.look.skin);
-  await wear({ size: m.size, build: 1, ...m.clothes, ...(d.sex === 'man' && m.clothes.bottom === 'skirt' ? { bottom: 'shorts' } : {}) });
-  $('body-say').textContent = `Measured over the clothes: chest ${Math.round(m.size.seen.chest)}, waist ${Math.round(m.size.seen.waist)}, hips ${Math.round(m.size.seen.hips)} cm.${bodyPhotos.side ? '' : ' Add a side photo for a truer depth.'}`;
+let found = null;
+async function remeasure(height, dress) { // dress: also put on the clothes that were found
+  await reading(78, 'Measuring chest, waist, hips, arms and legs');
+  const D = await loadBody(), d = viewer.dress, m = measureBody(bodyPhotos, height || natural(D, d).height, natural(D, { ...d, size: { height } }), d.sex);
+  found = m; await reading(90, dress ? 'Reading the clothes and their colours' : 'Changing the figure');
+  await wear({ size: m.size, build: 1, ...(dress ? m.clothes : {}) });
+  await reading(100, 'Done'); setTimeout(readOver, 900); showFound();
 }
+function showFound() {
+  const m = found; $('found').hidden = !m; if (!m) return;
+  const c = m.clothes, s = m.size.seen, q = m.quality, more = !bodyPhotos.side ? 'Add a side photo for a truer depth.' : !bodyPhotos.back ? 'Add a back photo to read the clothes from behind too.' : '';
+  $('body-say').textContent = `Over the clothes: chest ${Math.round(s.chest)}, waist ${Math.round(s.waist)}, hips ${Math.round(s.hips)} cm.`;
+  $('found-list').replaceChildren(...[[c.bottom === 'saree' ? ['Blouse'] : TOPS[c.top], c.shirt], [BOTTOMS[c.bottom], c.trousers], c.trim && c.trim !== c.trousers && [['Border'], c.trim], [SHOES[c.footwear], c.shoes]].filter(Boolean).map(([name, col]) => { const li = document.createElement('li'), dot = document.createElement('i'); if (col) dot.style.background = col; else dot.hidden = true; li.append(dot, name[0]); return li; }));
+  $('found-sure').textContent = `Read clearly: body ${q.all}%, clothes ${q.clothes}%.`;
+  $('found-tip').textContent = [q.armsTouch ? 'The arms touch the body. Hold them a little away for a better waist.' : '', q.patterned.length ? `The ${q.patterned.join(' and the ')} has several colours; the main one is used.` : '', more].filter(Boolean).join(' ');
+}
+$('found-wear').onclick = () => { if (found && !busy) wear({ ...found.clothes }); };
 drawBody();
 
 // ---- Print size

@@ -279,7 +279,7 @@ export function shapeBody(D, d) {
       const t = j / R, y = yw + (low - yw) * t; let x = 0, a = 1e9, b = -1e9; for (let i = 0; i < nb; i++) if (f[i * 11] < 0.03 && f[i * 11 + 4] < 0.1 && (!wrapped || f[i * 11 + 3] > -0.1) && Math.abs(p[i * 3 + 1] + lift - y) < 2.2) { x = Math.max(x, Math.abs(p[i * 3])); a = Math.min(a, p[i * 3 + 2]); b = Math.max(b, p[i * 3 + 2]); }
       ax = Math.max(ax * (wrapped ? 1 : 1.004), x); zb = Math.min(zb, a); zf = Math.max(zf, b);
       const flare = -1.1 + 1.8 * smooth(0, 0.12, t) + full * t ** 1.3, W = ax + flare, Df = (zf - zb) / 2 + flare, cz = (zf + zb) / 2;
-      if (wrapped) { // how far the body reaches in every direction here, so that no leg comes through the cloth
+      { // how far the body reaches in every direction here, so that no leg comes through the cloth
         const r = new Float32Array(72); for (let i = 0; i < P.length / 3; i++) { if (i < fine.n && fine.arm[i] > 0.1) continue; const px = P[i * 3], py = P[i * 3 + 1], pz = P[i * 3 + 2]; if (Math.abs(py - y) > 2.4 || (py < Y(m.ankleY) * body + lift)) continue; const k = Math.round((Math.atan2(pz - cz, px) / (2 * Math.PI) + 1) * 72) % 72; r[k] = Math.max(r[k], Math.hypot(px, pz - cz)); }
         const wideR = r.map((_, k) => Math.max(...[-3, -2, -1, 0, 1, 2, 3].map((d) => r[(k + d + 72) % 72] * Math.cos(d * Math.PI / 36)))); for (let k = 0; k < 72; k++) need[k] = Math.max(need[k] - 0.12, wideR[k]);
       }
@@ -294,7 +294,7 @@ export function shapeBody(D, d) {
           const edge = bottom === 'dhoti' ? Math.min((1 - t) * (yw - low), Math.abs(g + wide * 1.25) * W * 0.9) : (1 - t) * (yw - low); field.push(edge / body, q, t, 1);
         }
         const cs = Math.cos(q), sn = Math.sin(q), l = Math.hypot(cs, sn); let X = Math.sign(cs) * Math.abs(cs) ** e * W * pl, Z = Math.sign(sn) * Math.abs(sn) ** e * Df * pl;
-        if (wrapped) { const a = (Math.atan2(Z, X) / (2 * Math.PI) + 1) * 72, k = Math.floor(a), u = a - k, h = need[k % 72] * (1 - u) + need[(k + 1) % 72] * u + 0.9 * smooth(0, 0.08, t) + 0.8 * Math.max(0, -Math.min(0, out)), r = Math.hypot(X, Z), d = h - r, s = r + (d > 1.5 ? d : d < -1.5 ? 0 : (d + 1.5) ** 2 / 6); X *= s / r; Z *= s / r; }
+        { const a = (Math.atan2(Z, X) / (2 * Math.PI) + 1) * 72, k = Math.floor(a), u = a - k, h = need[k % 72] * (1 - u) + need[(k + 1) % 72] * u + 0.9 * smooth(0, 0.08, t) + 0.8 * Math.max(0, -Math.min(0, out)), r = Math.hypot(X, Z), d = h - r, s = r + (d > 1.5 ? d : d < -1.5 ? 0 : (d + 1.5) ** 2 / 6); X *= s / r; Z *= s / r; }
         return [X + cs / l * out, y, cz + Z + sn / l * out];
       }));
     }

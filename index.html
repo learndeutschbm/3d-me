@@ -101,10 +101,12 @@
           <div class="chips" id="styles" role="group" aria-label="Hair style"></div>
           <div id="dress" hidden>
             <p class="small">Body from photos</p>
-            <p class="note left">Whole body in the picture, standing straight, arms a little away from the body. Close-fitting clothes measure best.</p>
+            <p class="note left">Whole body in the picture, standing straight, arms a little away from the body. Close-fitting clothes measure best. Clothes and colours are read too.</p>
             <label class="row">Height (cm)<input class="num" type="number" inputmode="decimal" min="120" max="215" id="tall"></label>
             <div id="body-photos"></div>
+            <div id="body-bar" hidden><p><b id="body-now">0%</b> <span id="body-doing" role="status"></span></p><div class="track"><span id="body-fill"></span></div></div>
             <p id="body-say" role="status"></p>
+            <div id="found" hidden><b>Found in your photos</b><ul id="found-list"></ul><p class="note left" id="found-sure"></p><p class="note left" id="found-tip"></p><button class="btn" id="found-wear">Wear the clothes from the photos</button></div>
             <details id="sizes"><summary>Sizes in cm</summary>
               <label class="row">Chest<input class="num" type="number" inputmode="decimal" data-size="chest" min="60" max="180"></label>
               <label class="row">Waist<input class="num" type="number" inputmode="decimal" data-size="waist" min="45" max="180"></label>
