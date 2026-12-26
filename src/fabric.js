@@ -26,6 +26,7 @@ export function sheet(f, o) {
       const thin = good.slice(), R = 7; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (!good[j * W + i]) for (const [a, b] of [[R, 0], [-R, 0], [0, R], [0, -R], [5, 5], [-5, 5], [5, -5], [-5, -5]]) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H) thin[y * W + x] = 0; } good.set(thin);
       for (let j = 0; j < H; j += 6) for (let i = 0; i < W; i += 6) { let near = false; for (let b = -36; b <= 36 && !near; b += 12) for (let a = -36; a <= 36; a += 12) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H && good[y * W + x] === 1) { near = true; break; } } if (!near) { good[j * W + i] = 1; im.data.set(o.top, (j * W + i) * 4); good[j * W + i] = 2; } }
       for (let z = 0; z < W * H; z++) if (good[z]) good[z] = 1;
+    } else if (o.mirror && o.over && repeat(im.data, good, W, H)) { // checks and other patterns that go on everywhere
     } else if (o.mirror) { // hair in front and what lies below the photo: the pattern goes on, mirrored to the side and repeated downwards
       const thin = good.slice(), R = 6; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (!good[j * W + i]) for (const [a, b] of [[R, 0], [-R, 0], [0, R], [0, -R], [4, 4], [-4, 4], [4, -4], [-4, -4]]) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H) thin[y * W + x] = 0; } good.set(thin);
       const take = (z, q) => { if (good[z] || good[q] !== 1) return; for (let k = 0; k < 3; k++) im.data[z * 4 + k] = im.data[q * 4 + k]; good[z] = 2; };
@@ -59,6 +60,16 @@ export function sheet(f, o) {
     return (t) => { const i = Math.min(59, clamp(t, 0, 1) * 60 | 0), u = clamp(t, 0, 1) * 60 - i, [p, q] = [0, 1].map((k) => mix(e[i][k], e[i + 1][k], u)), y = yAt(clamp(t, 0, 1)) + (t - clamp(t, 0, 1)) * (y1 - y0); return (v) => [mix(p, q, (v * 0.95 + 1) / 2), y]; }; }; // u: tube from the person's right to the left, legs from the inside to the outside
   if (tube) done.tube = tile('tube', RANGE.tube, edges(0), lower); else for (const s of [0, 1]) done['leg' + s] = tile('leg' + s, RANGE.leg, edges(s), lower);
   return { canvas: c, top: done.top, low: tube ? done.tube : done.leg0 && done.leg1, tube };
+}
+/** Finds the step after which a pattern looks the same again, and goes on with it where the cloth cannot be seen. */
+function repeat(d, good, W, H) {
+  const thin = good.slice(), R = 7; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (!good[j * W + i]) for (const [a, b] of [[R, 0], [-R, 0], [0, R], [0, -R], [5, 5], [-5, 5], [5, -5], [-5, -5]]) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H) thin[y * W + x] = 0; }
+  const Q = 6, w = W / Q | 0, h = H / Q | 0, c = new Float32Array(w * h * 3), on = new Uint8Array(w * h); let n = 0; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { let m = 0; const z = j * w + i; for (let b = 1; b < Q; b += 2) for (let a = 1; a < Q; a += 2) { const q = (j * Q + b) * W + i * Q + a; if (!thin[q]) continue; m++; for (let k = 0; k < 3; k++) c[z * 3 + k] += d[q * 4 + k]; } if (m > 6) { on[z] = 1; n++; for (let k = 0; k < 3; k++) c[z * 3 + k] /= m; } }
+  if (n < w * h * 0.12) return false; good.set(thin);
+  const list = []; for (let y = 0; y < h * 0.45; y++) for (let x = y ? -(w * 0.45 | 0) : 8; x < w * 0.45; x++) { if (Math.hypot(x, y) < 11) continue; let s = 0, m = 0; for (let j = 0; j + y < h; j += 2) for (let i = Math.max(0, -x); i < w && i + x < w; i += 2) { const a = j * w + i, b = (j + y) * w + i + x; if (!on[a] || !on[b]) continue; m++; s += Math.abs(c[a * 3] - c[b * 3]) + Math.abs(c[a * 3 + 1] - c[b * 3 + 1]) + Math.abs(c[a * 3 + 2] - c[b * 3 + 2]); } if (m > n * 0.06) list.push([s / m + 45 * Math.abs(Math.hypot(x, y) / w - 0.32) + (y < w * 0.12 ? 8 : 0),  x * Q, y * Q]); }
+  if (list.length < 9) return false; list.sort((a, b) => a[0] - b[0]); const A = list[0], B = list.find((q) => Math.abs(q[1] * A[2] - q[2] * A[1]) > 0.6 * Math.hypot(q[1], q[2]) * Math.hypot(A[1], A[2])) || list[1], steps = [[A[1], A[2]], [B[1], B[2]], [A[1] + B[1], A[2] + B[2]], [A[1] - B[1], A[2] - B[2]]].flatMap(([x, y]) => [[x, y], [-x, -y]]);
+  for (let t = 0; t < 14; t++) { let more = 0; for (const [x, y] of steps) { for (let j = Math.max(0, -y); j < H && j + y < H; j++) for (let i = Math.max(0, -x); i < W && i + x < W; i++) { const z = j * W + i, q = (j + y) * W + i + x; if (good[z] || good[q] !== 1) continue; for (let k = 0; k < 3; k++) d[z * 4 + k] = d[q * 4 + k]; good[z] = 2; more++; } for (let z = 0; z < W * H; z++) if (good[z] === 2) good[z] = 1; } if (!more) break; }
+  return true;
 }
 /** Gaps (background, hands) take the colours around them: from fine to coarse and back. */
 function fill(d, good, W, H) {

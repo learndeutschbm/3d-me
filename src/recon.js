@@ -475,7 +475,7 @@ export function reconstruct(tpl, input, step) {
   const med = (list) => [0, 1, 2].map((k) => median(list.map((p) => p[k])));
   let skin = mids.length > 20 ? med(mids.map(([x, y]) => [...rgb(main, x, y, tmp)])) : [190, 150, 125];
   // Lamplight or a sunset makes the photo orange. Skin has only so much colour of its own; the rest is the light and is taken out.
-  { const q = lab(skin), c = Math.hypot(q[1], q[2]), most = 33, cold = skin[0] < skin[2] * 1.22; // blue lights at night: the other way round
+  { const q = lab(skin), c = Math.hypot(q[1], q[2]), most = 29.5, cold = skin[0] < skin[2] * 1.22; // blue lights at night: the other way round
     if (c > most || cold) { const l = skin[0] * 0.3 + skin[1] * 0.59 + skin[2] * 0.11, k = (most + (c - most) * 0.25) / c, g = skin.map((v, i) => clamp((cold ? v * 0.3 + 0.7 * l * [1.22, 0.93, 0.77][i] : l + (v - l) * k) / Math.max(v, 8), 0.7, 1.7)); why.light = g;
       for (const im of new Set(cams.map((v) => v.image))) { const d = im.data; for (let i = 0; i < d.length; i += 4) { d[i] *= g[0]; d[i + 1] *= g[1]; d[i + 2] *= g[2]; } } skin = skin.map((v, i) => v * g[i]); } }
   for (const v of cams) {
@@ -484,6 +484,9 @@ export function reconstruct(tpl, input, step) {
     if (px.length > 20) { const L3 = (c) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, o = px.map((c) => [L3(c), c]).sort((a, b) => a[0] - b[0]).map((c) => c[1]); v.tone = med(o.slice(o.length * 0.42 | 0, o.length * 0.82 | 0)); v.lum = v.tone[0] * 0.3 + v.tone[1] * 0.59 + v.tone[2] * 0.11 + 14; }
   }
   const tones = [main, ...cams].filter((v) => v.tone), hairCol = tones.length ? tones[0].tone : [48, 38, 32];
+  // Dark hair is never purple or blue by itself: that is the light of the sky.
+  const sky = [1, 1, 1]; { const c = hairCol, q = lab(c), l = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, t = smooth(125, 95, l) * smooth(34, 24, Math.hypot(q[1], q[2])); if (t && c[2] > c[1]) { const dim = 1 - 0.45 * smooth(30, 75, l), want = [1.08, 0.98, 0.9].map((v) => v * l * dim); for (let k = 0; k < 3; k++) { sky[k] = 1 + ((want[k] / Math.max(4, c[k])) - 1) * 0.92 * t; c[k] *= sky[k]; } } why.sky = sky; }
+  const plainHair = (o) => { if (sky[2] === 1) return; const m = o[0] * 0.3 + o[1] * 0.59 + o[2] * 0.11, d = sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11; for (let k = 0; k < 3; k++) o[k] = m * d * (0.75 * [1.08, 0.98, 0.9][k] + 0.25 * o[k] / (m + 1)); }; // every spot of it
 
   // Eye colour: a ring between pupil and edge of each iris.
   const iris = [];
@@ -617,7 +620,7 @@ export function reconstruct(tpl, input, step) {
     for (let i = 0; i < tpl.np; i++) if (firm[i] || (P0[i * 3 + 2] > 7 && P0[i * 3 + 1] > -7 && P0[i * 3 + 1] < 6.4)) {
       firm[i] = 1;
       const b = slow(i), g = fits.map((c) => b.reduce((t, q, j) => t + q * c[j], 0)), l = (g[0] + g[1] + g[2]) / 3;
-      for (let k = 0; k < 3; k++) gain[i * 3 + k] = clamp(Math.exp(-0.72 * (l + 0.7 * (g[k] - l))), 0.5, 2.6); // coloured light only partly, to stay natural
+      for (let k = 0; k < 3; k++) gain[i * 3 + k] = clamp(Math.exp(-0.72 * (l + 0.95 * (g[k] - l))), 0.5, 2.6); // coloured light only partly, to stay natural
     }
     for (let t = 0; t < 60; t++) for (let i = 0; i < tpl.np; i++) if (!firm[i] && P0[i * 3 + 2] > -1) { const n = near[i]; for (let k = 0; k < 3; k++) { let s = 0; for (const j of n) s += gain[j * 3 + k]; gain[i * 3 + k] = s / n.length; } }
   }
@@ -708,11 +711,16 @@ export function reconstruct(tpl, input, step) {
     if (wing && hair[i] < 0.3) { rgb(wing.v, wing.uv[i * 2], wing.uv[i * 2 + 1], tmp); for (let k = 0; k < 3; k++) tmp[k] *= wing.tune[i * 3 + k]; if (ok()) { known[i] = 1; col.set(tmp, i * 3); continue; } }
     col.set(skin, i * 3);
   }
-  for (let t = 0; t < 70; t++) for (let i = 0; i < np; i++) if (!known[i]) {
-    const n = near[i]; let r = skin[0] * 0.12, g = skin[1] * 0.12, b = skin[2] * 0.12;
+  // Start from the calm tone of the skin near the edge, not from single spots, and let it fade slowly: no streaks and no patches on the side of the face.
+  const seed = col.slice(); for (let t = 0; t < 10; t++) { const o = seed.slice(); for (let i = 0; i < tpl.np; i++) if (known[i]) for (let k = 0; k < 3; k++) { let q = o[i * 3 + k], n = 1; for (const j of near[i]) if (known[j]) { q += o[j * 3 + k]; n++; } seed[i * 3 + k] = q / n; } }
+  const own = beard > 0.3 ? null : col.slice(); if (own) for (let i = 0; i < tpl.np; i++) if (known[i]) for (let k = 0; k < 3; k++) col[i * 3 + k] = seed[i * 3 + k];
+  for (let t = 0; t < 160; t++) for (let m = 0; m < np; m++) { const i = t & 1 ? np - 1 - m : m; if (known[i]) continue;
+    const n = near[i]; let r = skin[0] * 0.03, g = skin[1] * 0.03, b = skin[2] * 0.03;
     for (const j of n) { r += col[j * 3]; g += col[j * 3 + 1]; b += col[j * 3 + 2]; }
-    const W = n.length + 0.12; col[i * 3] = r / W; col[i * 3 + 1] = g / W; col[i * 3 + 2] = b / W;
+    const W = n.length + 0.03; col[i * 3] = r / W; col[i * 3 + 1] = g / W; col[i * 3 + 2] = b / W;
   }
+
+  if (own) for (let i = 0; i < tpl.np; i++) if (known[i]) for (let k = 0; k < 3; k++) col[i * 3 + k] = own[i * 3 + k] * 0.4 + col[i * 3 + k] * 0.6;
 
   // The calm colour of the skin around every point, against pale or dark blotches.
   const around2 = col.slice(); for (let t = 0; t < 14; t++) { const o = around2.slice(); for (let i = 0; i < tpl.np; i++) { const n = near[i]; for (let k = 0; k < 3; k++) { let q = 0; for (const j of n) q += o[j * 3 + k]; around2[i * 3 + k] = o[i * 3 + k] * 0.3 + q / n.length * 0.7; } } }
@@ -756,6 +764,8 @@ export function reconstruct(tpl, input, step) {
   const hash = (a, b) => grain[((b & 255) * 197 & 255) << 8 | (a & 255)];
   const noise = (x, y) => { const a = Math.floor(x), b = Math.floor(y), u = x - a, t = y - b, f = u * u * (3 - 2 * u), g = t * t * (3 - 2 * t); return (hash(a, b) * (1 - f) + hash(a + 1, b) * f) * (1 - g) + (hash(a, b + 1) * (1 - f) + hash(a + 1, b + 1) * f) * g; };
   const relief = new Uint8ClampedArray(TW * H).fill(128), skinArea = new Uint8ClampedArray(TW * H).fill(255), eyes = new Uint8ClampedArray(TW * H * 3);
+  // Between the lips: teeth are bright by nature, that is no glare.
+  const lipsIn = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95].map((i) => main.lm[i]).map(([x, y]) => [x, -y]), lipBox = [Math.min(...lipsIn.map((p) => p[0])), Math.max(...lipsIn.map((p) => p[0])), Math.min(...lipsIn.map((p) => p[1])), Math.max(...lipsIn.map((p) => p[1]))], within = (x, y) => { const m = main.cam.s * 0.12; if (x < lipBox[0] - m || x > lipBox[1] + m || y < lipBox[2] - m || y > lipBox[3] + m) return false; let odd = false, d = 1e9; for (let i = 0, j = lipsIn.length - 1; i < lipsIn.length; j = i++) { const [ax, ay] = lipsIn[j], [bx, by] = lipsIn[i]; if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd; const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1), 0, 1); d = Math.min(d, Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay))); } return odd || d < m; };
   let seenPx = 0; const share = Math.round(TW * H / 30);
   let painted = 0; // colour points taken straight from the photos
   const PA = TW * 8 / U, PB = TW * 9 / U, tex = [0, 0, 0], g2 = [0, 0, 0], loc = [0, 0, 0];
@@ -773,7 +783,7 @@ export function reconstruct(tpl, input, step) {
     if (f > 0.01) {
       const x = gf.uv[a2] * u + gf.uv[b2] * w + gf.uv[c2] * t, y = gf.uv[a2 + 1] * u + gf.uv[b2 + 1] * w + gf.uv[c2 + 1] * t;
       if (inside(main, x, y)) { rgb(main, x, y, tex); for (let k = 0; k < 3; k++) tex[k] *= gain[a3 + k] * u + gain[b3 + k] * w + gain[c3 + k] * t; f = smooth(0, 1, f);
-        if (!patch) { // take the white glare off nose and forehead
+        if (!patch && !within(x, y)) { // take the white glare off nose and forehead
           const l = (tex[0] * 0.3 + tex[1] * 0.59 + tex[2] * 0.11) / skinLum, over = smooth(1.05, 1.32, l);
           if (over) for (let k = 0; k < 3; k++) tex[k] += (skin[k] * (1.05 + 0.08 * Math.min(1, l - 1)) - tex[k]) * over * 0.88;
         }
@@ -800,7 +810,7 @@ export function reconstruct(tpl, input, step) {
         let k = s.w[a] * u + s.w[b] * w + s.w[c] * t; if (k < 0.01) continue;
         const x = s.uv[a2] * u + s.uv[b2] * w + s.uv[c2] * t, y = s.uv[a2 + 1] * u + s.uv[b2 + 1] * w + s.uv[c2 + 1] * t;
         if (!inside(s.v, x, y)) continue;
-        k *= k; W += k; rgb(s.v, x, y, tex); hr += k * tex[0]; hg += k * tex[1]; hb += k * tex[2]; l += k * clamp((lumAt(s.v, x, y) + 14) / s.v.lum, 0.45, 1.55);
+        k *= k; W += k; rgb(s.v, x, y, tex); plainHair(tex); hr += k * tex[0]; hg += k * tex[1]; hb += k * tex[2]; l += k * clamp((lumAt(s.v, x, y) + 14) / s.v.lum, 0.45, 1.55);
       }
       l /= W;
       const X = P0[a3] * u + P0[b3] * w + P0[c3] * t, Y = P0[a3 + 1] * u + P0[b3 + 1] * w + P0[c3 + 1] * t, Z = P0[a3 + 2] * u + P0[b3 + 2] * w + P0[c3 + 2] * t + 1.5, an = Math.atan2(X, Z), bend = noise(an * 5, Y * 0.5) * 1.6;
@@ -826,7 +836,7 @@ export function reconstruct(tpl, input, step) {
     const grow = [[A, 1], [B, -1]].map(([l, d]) => { const e = l.map((p, i) => (i === 0 || i === 10 ? 0 : reach(p, d))), m = e.map((v, i) => (i === 0 || i === 10 ? 0 : [e[i - 1], v, e[i + 1]].sort((a, b) => a - b)[1])); return m.map((v, i) => (i === 0 || i === 10 ? 0 : (m[i - 1] + v * 2 + m[i + 1]) / 4)); }), more = Math.max(...grow[0], ...grow[1]);
     if (more > 0.03) for (const [k, l, d] of [[0, A, 1], [1, B, -1]]) l.forEach((p, i) => { p[0] += up2[0] * d * grow[k][i] * wide; p[1] += up2[1] * d * grow[k][i] * wide; });
     let bite = 0, all = 0; for (let i = 1; i < 10; i++) for (let v = 0.1; v < 0.95; v += 0.1) { const x = A[i][0] + (B[i][0] - A[i][0]) * v, y = A[i][1] + (B[i][1] - A[i][1]) * v; if (!inside(main, x, y)) continue; all++; if (tooth(x, y)) bite++; else { rgb(main, x, y, tmp); if (lumOf(tmp) < ref * 0.3) bite++; } } // teeth, or the dark inside of an open mouth
-    if ((open > 0.045 || more > 0.05) && (bite > all * 0.3 || (more > 0.09 && bite > all * 0.14))) {
+    why.bite = [open, more, bite, all, ref, sp, sw]; if ((open > 0.045 || more > 0.05) && (bite > all * (open > 0.1 ? 0.12 : 0.3) || (more > 0.09 && bite > all * 0.14))) {
       const cr = (a, t) => { const s = t * 10, i = Math.min(9, s | 0), f = s - i, g = (k) => a[Math.min(10, Math.max(0, k))], [p0, p1, p2, p3] = [g(i - 1), g(i), g(i + 1), g(i + 2)]; return p1.map((_, k) => 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * f + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f * f + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * f ** 3)); };
       const spot = (t, v) => { const a = cr(A, t), b = cr(B, t), w = -0.09 + 1.18 * v; return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]; }; // a little over the edge of the lips
       const near3 = []; for (let k = 0; k < skinTris.length; k += 3) { const s = [skinTris[k], skinTris[k + 1], skinTris[k + 2]]; if (s.every((n) => n < tpl.np && P0[n * 3 + 2] > 5.5 && Math.abs(P0[n * 3]) < 4.6 && P0[n * 3 + 1] < -1 && P0[n * 3 + 1] > -6.5)) near3.push(s); }

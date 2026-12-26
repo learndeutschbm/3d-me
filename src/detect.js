@@ -178,8 +178,22 @@ function allFaces(face, photo) {
   for (const o of out.slice()) for (const k of [6, 9]) add(look(o.f.x - o.f.r * k / 2, o.f.y - o.f.r * k / 2, o.f.r * k, out.map((q) => q.f))); // next to a known face, with that face covered
   return out.map((o) => o.lm);
 }
+// The points of one face, measured once more on an enlarged, upright picture of just this face.
+function sharpen(face, photo, lm, others = []) {
+  const { width: w, height: h } = photo, S = 768, c = canvasOf(S, S), g = c.getContext('2d', { willReadFrequently: true });
+  const box = (f) => { const xs = f.map((p) => p.x * w), ys = f.map((p) => p.y * h), a = Math.min(...xs), b = Math.max(...xs), t = Math.min(...ys), d = Math.max(...ys); return { x: (a + b) / 2, y: (t + d) / 2, r: Math.max(b - a, d - t) / 2 }; };
+  if (box(lm).r * 2 > Math.min(w, h) * 0.45) return lm; // large enough already
+  for (let t = 0; t < 2; t++) {
+    const f = box(lm), k = S / (f.r * 3.4), a = Math.atan2((lm[152].x - lm[10].x) * w, (lm[152].y - lm[10].y) * h), cs = Math.cos(a), sn = Math.sin(a);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#808080'; g.fillRect(0, 0, S, S); g.imageSmoothingQuality = 'high'; g.setTransform(k * cs, k * sn, -k * sn, k * cs, S / 2 - k * (cs * f.x - sn * f.y), S / 2 - k * (sn * f.x + cs * f.y)); g.drawImage(photo, 0, 0);
+    for (const o of others) { const q = box(o), b = Math.atan2((o[152].x - o[10].x) * w, (o[152].y - o[10].y) * h), tall = Math.hypot((o[152].x - o[10].x) * w, (o[152].y - o[10].y) * h) / 2; g.fillStyle = '#808080'; g.beginPath(); g.ellipse(q.x, q.y, tall * 0.62, tall * 0.9, -b, 0, 7); g.fill(); }
+    let best = null, d = f.r * 0.6; for (const q of face.detect(c).faceLandmarks) { const m = q.map((p) => { const u = (p.x * S - S / 2) / k, v = (p.y * S - S / 2) / k; return { x: (f.x + u * cs + v * sn) / w, y: (f.y - u * sn + v * cs) / h, z: p.z * S / k / w }; }), e = box(m), l = Math.hypot(e.x - f.x, e.y - f.y); if (l < d && e.r > f.r * 0.6 && e.r < f.r * 1.5) { d = l; best = m; } }
+    if (!best) return lm; lm = best;
+  }
+  return lm;
+}
 export async function people(photo) {
-  const { face } = await loadModels(), { width: w, height: h } = photo, list = allFaces(face, photo), most = Math.max(0, ...list.map(area));
+  const { face } = await loadModels(), { width: w, height: h } = photo, rough = allFaces(face, photo), list = rough.map((lm, i) => sharpen(face, photo, lm, rough.filter((_, k) => k !== i))), most = Math.max(0, ...list.map(area));
   return list.filter((f) => area(f) > most * 0.3).map((lm) => { const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2, size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.6; return { lm, box: { x: x - size / 2, y: y - size * 0.56, size } }; }).sort((a, b) => a.box.x - b.box.x);
 }
 // Hair that belongs to somebody else in the photo is taken out of the mask.
@@ -209,7 +223,7 @@ export async function analyse(photo, isBack, who) {
     }
   }
   let lm, others = []; if (who) { const all = await people(photo); if (all.length > 1) { const i = await who(photo, all); if (i === null || i === undefined) return { error: 'stop' }; lm = all[i].lm; others = all.filter((_, k) => k !== i).map((q) => q.lm); } }
-  lm ??= largestFace(face, photo);
+  if (!lm) { lm = largestFace(face, photo); if (lm) lm = sharpen(face, photo, lm); }
   if (!lm) return { error: 'face' };
   const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h);
   const top = Math.min(...ys), tall = Math.max(...ys) - top, size = tall * 2.7;
