@@ -161,8 +161,25 @@ function findHat(mask, image, lm, w, h) {
 /** How far a head leans to the side, in degrees: + towards the right of the picture. */
 export const leanOf = (lm, w, h) => Math.atan2((lm[10].x - lm[152].x) * w, (lm[152].y - lm[10].y) * h) * 180 / Math.PI;
 /** All people in a photo, from left to right: a square round each head. Far smaller faces in the background do not count. */
+// Small faces, and faces that touch, are easily missed in the whole photo. So parts of it are searched again, enlarged.
+function allFaces(face, photo) {
+  const { width: w, height: h } = photo, S = 640, c = canvasOf(S, S), g = c.getContext('2d', { willReadFrequently: true });
+  const frame = (lm) => { const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h), a = Math.min(...xs), b = Math.max(...xs), t = Math.min(...ys), d = Math.max(...ys); return { x: (a + b) / 2, y: (t + d) / 2, r: Math.max(b - a, d - t) / 2 }; };
+  const look = (x, y, size, hide = []) => {
+    g.fillStyle = '#808080'; g.fillRect(0, 0, S, S); const k = S / size; g.drawImage(photo, -x * k, -y * k, w * k, h * k);
+    for (const f of hide) { g.beginPath(); g.ellipse((f.x - x) * k, (f.y - y) * k, f.r * 0.72 * k, f.r * 0.95 * k, 0, 0, 7); g.fill(); }
+    return face.detect(c).faceLandmarks.map((lm) => lm.map((p) => ({ x: (x + p.x * size) / w, y: (y + p.y * size) / h, z: p.z * size / w })));
+  };
+  const same = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.75 * Math.max(a.r, b.r), out = face.detect(photo).faceLandmarks.map((lm) => ({ lm, f: frame(lm) }));
+  // A new face counts when it is found once more with itself in the middle.
+  const add = (list) => { for (const lm of list) { const f = frame(lm); if (out.length > 7 || out.some((o) => same(o.f, f)) || f.x < 0 || f.y < 0 || f.x > w || f.y > h) continue; const again = look(f.x - f.r * 2.4, f.y - f.r * 2.4, f.r * 4.8, out.map((o) => o.f)).find((q) => { const e = frame(q); return same(e, f) && e.r > f.r * 0.7 && e.r < f.r * 1.4; }); if (again) out.push({ lm: again, f: frame(again) }); } };
+  const big = Math.max(w, h), known = Math.max(0, ...out.map((o) => o.f.r));
+  if (known < Math.min(w, h) * 0.3) for (const share of [0.62, 0.4]) { const size = Math.max(share * big, known * 5), n = (len) => Math.max(1, Math.ceil((len - size) / (size * 0.6)) + 1); for (let j = 0; j < n(h); j++) for (let i = 0; i < n(w); i++) add(look(n(w) > 1 ? i * (w - size) / (n(w) - 1) : (w - size) / 2, n(h) > 1 ? j * (h - size) / (n(h) - 1) : (h - size) / 2, size)); if (share < 0.5 || size > 0.62 * big + 1) break; }
+  for (const o of out.slice()) for (const k of [6, 9]) add(look(o.f.x - o.f.r * k / 2, o.f.y - o.f.r * k / 2, o.f.r * k, out.map((q) => q.f))); // next to a known face, with that face covered
+  return out.map((o) => o.lm);
+}
 export async function people(photo) {
-  const { face } = await loadModels(), { width: w, height: h } = photo, list = face.detect(photo).faceLandmarks, most = Math.max(0, ...list.map(area));
+  const { face } = await loadModels(), { width: w, height: h } = photo, list = allFaces(face, photo), most = Math.max(0, ...list.map(area));
   return list.filter((f) => area(f) > most * 0.3).map((lm) => { const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2, size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.6; return { lm, box: { x: x - size / 2, y: y - size * 0.56, size } }; }).sort((a, b) => a.box.x - b.box.x);
 }
 // Hair that belongs to somebody else in the photo is taken out of the mask.
