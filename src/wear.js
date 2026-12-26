@@ -123,5 +123,7 @@ export function topOnly(f, { px, l, sh }) {
   see(Math.round(mx), Math.round(my)); while (todo.length) { const y = todo.pop(), x = todo.pop(); see(x - 1, y); see(x + 1, y); see(x, y - 1); see(x, y + 1); }
   const dark = lab(m.c), hair = (c) => { const q = lab(c); if (locks && far(locks, m.c) > 24 && far(c, locks) < 17) return true; return (!over || Math.hypot(dark[1], dark[2]) > 30) && q[0] < 58 && Math.hypot(q[1], q[2]) < 24 && far(c, m.c) > 20 && dark[0] > 12; }; // hair that hangs over the top
   const s = sheet(f, { px, l, mirror: (x, y, c) => hair(c) || (lower && y > l.h - sh * 0.4 && all(x, y, low.c, 20)) || (over && pinkish < 0.04 && y > l.s + sh * 0.5 && all(x, y, skin, 16)) || (y < l.s + sh * 0.3 && Math.abs(x - l.sx) < sh * 0.5 && bare(c, m.c, 32) && lab(c)[0] < 76) || y < chin || neck[Math.round(clamp(y, 0, f.h - 1)) * f.w + Math.round(clamp(x, 0, f.w - 1))] || (y < l.s && far(c, m.c) > 24 && Math.abs(x - l.sx) < sh * 0.2), bare, top: m.c, over, quiet: !over && (coat || m.share > 0.5), half: sh / 2, hem: l.h, wide: () => 36 });
-  return s.top ? { coat, colour: hex(m.c), plain: m.share > 0.82 && !over, over, lower, sleeve, canvas: s.canvas } : null;
+  // Cloth must never look like bare skin: a beige coat in warm light gets its lighter, greyer tone back.
+  const tone = coat && far(m.c, skin) < 34 ? (() => { const l = m.c[0] * 0.3 + m.c[1] * 0.59 + m.c[2] * 0.11, to = clamp(l * 1.38, 150, 205); return m.c.map((v) => clamp((l + (v - l) * 0.42) * to / l, 0, 235)); })() : m.c;
+  return s.top ? { coat, colour: hex(tone), plain: m.share > 0.82 && !over, over, lower, sleeve, canvas: s.canvas } : null;
 }
