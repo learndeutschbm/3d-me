@@ -18,3 +18,4 @@ export const loadHead = (id) => run('readonly', (_, h) => h.get(id));
 export const keepHead = (info, head) => run('readwrite', (l, h) => { l.put(info); h.put(head, info.id); });
 export const renameHead = (info) => run('readwrite', (l) => { l.put(info); });
 export const dropHead = (id) => run('readwrite', (l, h) => { l.delete(id); h.delete(id); });
+export const dropAll = () => run('readwrite', (l, h) => { l.clear(); h.clear(); });

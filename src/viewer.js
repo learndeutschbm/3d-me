@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadBody, shapeBody, HEAD } from './figure.js';
+import { setting } from './settings.js';
 import { prints } from './print.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
@@ -25,7 +26,7 @@ export const DEPTHS = {
 export class Viewer {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(setting('quality') === 'fast' ? 1 : Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(24, 1, 1, 1200);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -45,6 +46,8 @@ export class Viewer {
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.renderer.setAnimationLoop(() => { if (canvas.offsetParent) { this.controls.update(); this.renderer.render(this.scene, this.camera); } });
   }
+  /** Sharper or quicker picture, from the settings. */
+  sharp() { this.renderer.setPixelRatio(setting('quality') === 'fast' ? 1 : Math.min(devicePixelRatio, 2)); this.resize(); }
   resize() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement.parentElement;
     if (!w || !h) return;

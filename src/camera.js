@@ -1,4 +1,5 @@
 // Live camera: shows where the face should be, reads its angle, and takes the photo by itself.
+import { setting } from './settings.js';
 import { loadModels, yawOf, quickHair, liveParts, spread, POINTS } from './detect.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ async function start(facing) {
 }
 
 function beep(high) { // heard when the screen is out of sight
+  if (!setting('sound')) return;
   try {
     sound ??= new AudioContext(); sound.resume();
     const o = sound.createOscillator(), g = sound.createGain();
@@ -142,10 +144,10 @@ export async function openCamera({ next, take, skip, turns }) {
     const t = performance.now();
     if (t < pause && !force) { tip(intro); since = 0; }
     else if (wrong) { tip(wrong, wrong === 'Hold still…' ? 'near' : ''); since = 0; }
-    else { if (!since) { since = t; beep(false); } tip('Perfect. Hold still…', 'good'); }
-    $('cam-view').style.setProperty('--hold', since ? Math.min(1, (t - since) / HOLD) : 0);
+    else { if (!since) { since = t; beep(false); } tip(setting('auto') ? 'Perfect. Hold still…' : 'Perfect. Press the button.', 'good'); }
+    $('cam-view').style.setProperty('--hold', since && setting('auto') ? Math.min(1, (t - since) / HOLD) : 0);
 
-    if (force || (since && t - since > HOLD)) {
+    if (force || (setting('auto') && since && t - since > HOLD)) {
       force = false; since = 0;
       const photo = grab();
       $('flash').animate([{ opacity: 0.9 }, { opacity: 0 }], 350);

@@ -7,6 +7,7 @@ Turn photos of a face into a 3D head with hair that you can spin, download (GLB)
 - Finds faces with [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (478 points). It does not identify who someone is.
 - Bends a full head model (ears, neck, closed surface) to the points found in all photos, measures hair volume from the hair outline, paints the face from the front photo and shades the hair from all of them.
 - Shows the head with [three.js](https://threejs.org).
+- Share button for a picture or the 3D model, a Share app button, and settings: light or dark, camera, picture quality, print units, saving.
 - Runs fully in the browser. Photos are never uploaded, and `vercel.json` blocks requests to other sites.
 - Corrects the stretching of close-up phone photos and evens out light and shadow on the skin.
 - Sliders for depth (nose, brow, eyes, cheeks, lips, chin) and colour.

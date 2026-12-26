@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <header><h1>3D Me</h1><div><button id="install" hidden>Install app</button><button id="share" hidden>Share</button><button id="again" hidden>Back</button></div></header>
+  <header><h1>3D Me</h1><div><button id="install" hidden>Install</button><button id="share" hidden>Share</button><button id="share-app">Share app</button><button id="set" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button><button id="again" hidden>Back</button></div></header>
   <main>
     <div id="mode" class="looks" role="tablist"><button role="tab" data-mode="capture" aria-selected="true">My 3D head</button><button role="tab" data-mode="pair" aria-selected="false">Two people</button></div>
     <section id="pair" hidden>
@@ -171,10 +171,26 @@
     <p id="tip" role="status" aria-live="assertive"></p>
     <div class="cam-low"><button id="cam-flip" aria-label="Switch camera">Flip</button><button id="shutter" aria-label="Take the photo now"></button><button id="cam-skip" hidden>Skip</button></div>
   </section>
+  <dialog id="settings" aria-labelledby="set-title">
+    <div class="row"><h2 id="set-title">Settings</h2><button id="set-shut">Done</button></div>
+    <h3>Colours of the app</h3><div class="looks" role="group" aria-label="Colours of the app"><button data-set="theme" data-to="light">Light</button><button data-set="theme" data-to="dark">Dark</button><button data-set="theme" data-to="auto">Auto</button></div>
+    <h3>Camera</h3>
+    <label class="row"><span>Take photos by itself<small>Off: you press the button</small></span><input type="checkbox" data-set="auto"></label>
+    <label class="row"><span>Sound and vibration</span><input type="checkbox" data-set="sound"></label>
+    <h3>3D picture</h3><div class="looks" role="group" aria-label="3D picture"><button data-set="quality" data-to="best">Sharp</button><button data-set="quality" data-to="fast">Fast</button></div>
+    <p class="note left">Fast helps older phones and saves battery.</p>
+    <h3>Size for 3D printing</h3><div class="looks" role="group" aria-label="Size for 3D printing"><button data-set="unit" data-to="25.4">Inches</button><button data-set="unit" data-to="10">cm</button><button data-set="unit" data-to="1">mm</button></div>
+    <h3>Saved heads</h3>
+    <label class="row"><span>Save every new head<small>Off: save it yourself in the Save tab</small></span><input type="checkbox" data-set="keep"></label>
+    <button class="btn danger" id="drop-all">Delete all saved heads</button>
+    <h3>App</h3>
+    <div class="actions"><button class="btn main" id="set-share">Share app</button><button class="btn" id="set-install">Install app</button></div>
+    <p class="note left" id="set-say" role="status">Your photos and heads stay on this phone. They are never uploaded.</p>
+  </dialog>
   <dialog id="sharing" aria-labelledby="share-title">
     <h2 id="share-title">Share</h2>
     <img id="share-pic" alt="Picture of your 3D figure as it is on the screen now">
-    <div class="actions"><button class="btn main" id="share-send">Share picture</button><button class="btn" id="share-keep">Save picture to phone</button><button class="btn" id="share-model">Share 3D model (GLB)</button><button class="btn" id="share-link">Share link to the app</button></div>
+    <div class="actions"><button class="btn main" id="share-send">Share picture</button><button class="btn" id="share-keep">Save picture to phone</button><button class="btn" id="share-model">Share 3D model (GLB)</button><button class="btn" id="share-link">Share app</button></div>
     <p id="share-say" role="status">The picture shows the view on your screen. The app link does not contain your head or photos.</p>
     <button class="btn" id="share-shut">Close</button>
   </dialog>

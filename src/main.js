@@ -1,3 +1,4 @@
+import { setting, choose } from './settings.js';
 import { PLACES, FONTS, PLAIN, readLogo } from './print.js';
 import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
@@ -6,7 +7,7 @@ import { measureBody, readBody } from './measure.js';
 import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
 import { Making } from './making.js';
-import { listHeads, loadHead, keepHead, renameHead, dropHead } from './saved.js';
+import { listHeads, loadHead, keepHead, renameHead, dropHead, dropAll } from './saved.js';
 
 const $ = (id) => document.getElementById(id);
 const SLOTS = [
@@ -27,7 +28,7 @@ const screen = (name) => {
   for (const s of ['capture', 'work', 'result', 'pair', 'duo']) $(s).hidden = s !== name;
   $('mode').hidden = name !== 'capture' && name !== 'pair';
   document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === name));
-  $('share').hidden = name !== 'result';
+  $('share').hidden = name !== 'result'; $('share-app').hidden = name === 'result' || name === 'duo' || name === 'work'; $('set').hidden = name === 'work';
   $('again').hidden = name !== 'result' && name !== 'duo';
   $('install').hidden = installed() || name === 'result' || name === 'duo';
   scrollTo(0, 0);
@@ -179,7 +180,7 @@ async function build() {
     const eyesShut = res.shut < SHUT, ready = await looks(res, 'own', eyesShut ? $('iris').value : null), total = secs(performance.now() - t0);
     spent[names.length] = performance.now() - last; try { localStorage.setItem('steps', JSON.stringify(spent.map((v) => Math.round(Math.max(60, v))))); } catch { /* no storage */ }
     $('percent').textContent = '100%'; $('fill').style.width = '100%'; await new Promise((r) => setTimeout(r, 180)); making?.clear(); screen('result');
-    viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; kept(); syncBody(); fit(); autosave();
+    viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); if (setting('keep')) autosave();
     $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (shut) say('Your eyes were closed in the photo, so they were opened. You can switch this off under View.', 8000);
@@ -215,12 +216,13 @@ const allPoints = (r) => (r.points + (r.strands?.root.length || 0) + (r.whiskers
 let mine = null; // the saved entry now on screen, if any
 const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure-title').textContent = title; $('sure-text').textContent = text; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes'); d.showModal(); });
 const askName = (old) => new Promise((ok) => { const d = $('naming'), i = $('name-in'); i.value = old; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes' ? i.value.trim() || old : null); d.showModal(); i.select(); });
-function kept() { for (const id of ['re-name', 'keep-new', 'drop']) $(id).disabled = !mine; $('kept-as').textContent = mine ? `Saved as “${mine.name}”. Changes are saved too.` : 'Saving…'; }
+let dropped = false; // the head on screen was deleted from the list
+function kept() { const wait = setting('keep') && !dropped; for (const id of ['re-name', 'drop']) $(id).disabled = !mine; $('keep-new').disabled = !mine && wait; $('keep-new').textContent = mine || wait ? 'Copy' : 'Save'; $('kept-as').textContent = mine ? `Saved as “${mine.name}”. Changes are saved too.` : wait ? 'Saving…' : 'This head is not saved yet.'; if (mine) dropped = false; }
 const settings = () => { const { res, ...s } = viewer.snapshot(); return s; };
 const LAST = 6; // heads without a name of their own that are kept
 async function shelf() {
   const all = await listHeads().catch(() => []);
-  $('no-heads').hidden = !!all.length;
+  $('no-heads').hidden = !!all.length; $('no-heads').textContent = setting('keep') ? 'Nothing here yet. Every head you build is saved here by itself.' : 'Nothing here yet. Save a head in its Save tab.';
   $('heads').replaceChildren(...all.map((e) => {
     const li = document.createElement('li'), go = document.createElement('button'), pic = document.createElement('img'), text = document.createElement('span'), name = document.createElement('b'), when = document.createElement('small'), re = document.createElement('button'), del = document.createElement('button');
     pic.src = e.thumb; pic.alt = ''; name.textContent = e.name; when.textContent = new Date(e.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); text.append(name, when);
@@ -265,7 +267,7 @@ let later;
 const touched = () => { clearTimeout(later); const e = mine; if (e) later = setTimeout(async () => { if (mine !== e) return; mine = { ...e, set: settings(), thumb: viewer.thumb() }; await renameHead(mine).catch(() => {}); shelf(); }, 900); };
 for (const k of ['input', 'click']) $('panel').addEventListener(k, (e) => { if (e.target.closest('[data-page]:not([data-page=save])')) touched(); });
 $('re-name').onclick = async () => { const n = mine && await askName(mine.name); if (n) { mine = { ...mine, name: n, own: true }; await renameHead(mine).catch(() => {}); kept(); shelf(); } };
-$('keep-new').onclick = async () => { const n = mine && await askName(`${mine.name} copy`); if (n && await store(n, true)) say(`“${n}” is saved on this device.`, 4000); };
+$('keep-new').onclick = async () => { const n = await askName(mine ? `${mine.name} copy` : 'My head'); if (n && await store(n, true)) say(`“${n}” is saved on this device.`, 4000); };
 $('drop').onclick = async () => { if (mine && await remove(mine)) { screen('capture'); draw(); } };
 const clear = (s) => { s.view = s.thumb = s.big = undefined; };
 $('drop-photo').onclick = () => { clear(SLOTS[now]); if (SLOTS[now].kind === 'front' || !SLOTS.some((s) => s.view)) turns = []; draw(); };
@@ -403,7 +405,7 @@ function keepFile(file) { const a = document.createElement('a'); a.href = URL.cr
 $('share').onclick = async () => {
   if (busy || !viewer?.res) return;
   try { shot = new File([await viewer.portrait()], '3d-me.jpg', { type: 'image/jpeg' }); } catch (e) { console.error(e); return say('The picture could not be made. Try again.', 5000); }
-  if ($('share-pic').src) URL.revokeObjectURL($('share-pic').src); $('share-pic').src = URL.createObjectURL(shot); $('share-send').hidden = !can(shot); $('share-say').textContent = TELL; $('sharing').showModal();
+  if ($('share-pic').src) URL.revokeObjectURL($('share-pic').src); $('share-pic').src = URL.createObjectURL(shot); await $('share-pic').decode().catch(() => {}); $('share-send').hidden = !can(shot); $('share-say').textContent = TELL; $('sharing').showModal();
 };
 $('share-send').onclick = async () => { if (!await pass({ files: [shot] })) $('share-say').textContent = 'Sharing did not work here. Save the picture and send it from your gallery.'; };
 $('share-keep').onclick = () => { keepFile(shot); $('share-say').textContent = 'Picture saved in your downloads.'; };
@@ -417,9 +419,37 @@ $('share-model').onclick = async () => {
   } catch (e) { console.error(e); $('share-say').textContent = 'The 3D file could not be made. Try again.'; }
   b.disabled = false;
 };
-$('share-link').onclick = async () => {
+async function shareApp(tell) {
   if (navigator.share && await pass({ title: '3D Me', text: 'Make a 3D figure of yourself from photos', url: APP })) return;
-  try { await navigator.clipboard.writeText(APP); $('share-say').textContent = 'Link copied.'; } catch { $('share-say').textContent = 'Send this link: ' + APP; }
+  try { await navigator.clipboard.writeText(APP); tell('Link copied. Paste it in WhatsApp or anywhere.'); } catch { tell('Send this link: ' + APP); }
+}
+$('share-link').onclick = () => shareApp((t) => { $('share-say').textContent = t; });
+$('share-app').onclick = () => shareApp((t) => say(t, 6000));
+
+// ---- Settings
+const NOTE = $('set-say').textContent;
+function syncSettings() {
+  document.querySelectorAll('[data-set]').forEach((e) => { if (e.type === 'checkbox') e.checked = setting(e.dataset.set); else e.setAttribute('aria-pressed', setting(e.dataset.set) === e.dataset.to); });
+  $('set-install').hidden = installed();
+}
+function change(k, v) {
+  choose(k, v); syncSettings();
+  if (k === 'quality') viewer?.sharp();
+  if (k === 'unit') useUnit();
+  if (k === 'keep') { shelf(); kept(); }
+}
+function useUnit() { $('unit').value = setting('unit'); $('unit').onchange(); }
+document.querySelectorAll('[data-set]').forEach((e) => { if (e.type === 'checkbox') e.onchange = () => change(e.dataset.set, e.checked); else e.onclick = () => change(e.dataset.set, e.dataset.to); });
+$('set').onclick = () => { syncSettings(); $('set-say').textContent = NOTE; listHeads().then((l) => { $('drop-all').disabled = !l.length; }).catch(() => {}); $('settings').showModal(); $('settings').scrollTop = 0; };
+$('set-shut').onclick = () => $('settings').close();
+$('set-share').onclick = () => shareApp((t) => { $('set-say').textContent = t; });
+$('set-install').onclick = () => { $('settings').close(); $('install').onclick(); };
+$('drop-all').onclick = async () => {
+  const all = await listHeads().catch(() => []); if (!all.length) return;
+  if (!await sure(all.length === 1 ? 'Delete the saved head?' : `Delete all ${all.length} saved heads?`, 'They are removed from this phone and cannot be brought back.')) return;
+  $('drop-all').disabled = true; $('set-say').textContent = 'Deleting…';
+  try { await dropAll(); mine = null; dropped = true; kept(); $('set-say').textContent = 'All saved heads are deleted.'; } catch (x) { console.error(x); $('drop-all').disabled = false; $('set-say').textContent = 'Not everything could be deleted. Try again.'; }
+  shelf();
 };
 $('share-shut').onclick = () => $('sharing').close();
 
@@ -464,3 +494,4 @@ if (import.meta.env.PROD && navigator.serviceWorker) {
     r.active.postMessage([...new Set([location.origin + '/', location.origin + '/models/head.bin', location.origin + '/models/body.bin', ...got])]);
   }).catch(() => {});
 }
+useUnit();
