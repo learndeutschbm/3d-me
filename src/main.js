@@ -583,6 +583,7 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { if (
 const pair = setupPair({ say, screen, ask, readPhoto, thumb, save: saveFile });
 $('spin').onchange = (e) => { viewer.controls.autoRotate = e.target.checked; };
 $('glb').onclick = () => saveFile($('glb'), () => viewer.glb(), '3d-me.glb');
+$('obj').onclick = async () => { say('Preparing the colour file…'); await new Promise((r) => setTimeout(r, 60)); let good = true; await saveFile($('obj'), () => viewer.obj(mm, $('stand').checked).catch((e) => { good = false; throw e; }), `3d-me-colour-${Math.round(mm)}mm.zip`); if (good) say('Colour file saved in your downloads.', 4000); };
 $('stl').onclick = () => saveFile($('stl'), () => viewer.stl(mm, $('stand').checked), `3d-me-${Math.round(mm)}mm.stl`);
 document.querySelectorAll('[data-look]').forEach((b) => b.onclick = () => {
   viewer.setLook(b.dataset.look);

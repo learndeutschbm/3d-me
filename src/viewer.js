@@ -3,6 +3,7 @@ import { loadBody, shapeBody, HEAD, poseArms } from './figure.js';
 import { again, clothUV, fold, GLSL, loadSheet, reader } from './fabric.js';
 import { HATCOLOURS, makeHat } from './hat.js';
 import { makeTail } from './tail.js';
+import { colourFile } from './colourfile.js';
 import { setting } from './settings.js';
 import { prints } from './print.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -483,18 +484,18 @@ export class Viewer {
     const all = new THREE.Group(); all.add(m); if (this.teeth) { const q = new THREE.Mesh(this.teeth.geometry, this.teeth.userData.own); q.name = 'Teeth'; q.position.copy(this.teeth.position); q.quaternion.copy(this.teeth.quaternion); all.add(q); } for (const h of this.worn) { const q = new THREE.Mesh(h.geometry, h.userData.own); q.name = h.name; q.position.copy(h.position); q.quaternion.copy(h.quaternion); all.add(q); } if (this.shirt) all.add(this.shirt.clone());
     if (this.body) {
       const o = this.body.userData.own, f = this.body.geometry.attributes.field, sh = this.body.geometry.attributes.shoe, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field'); h.deleteAttribute('shoe'); for (const k of ['rest', 'cloth', 'turn']) h.deleteAttribute(k);
-      for (let i = 0; i < f.count; i++) (sh.getX(i) < -2.5 ? (f.getW(i) > 0.5 && f.getX(i) < 4.5 ? o.trim : o.trousers) : sh.getX(i) < 0 ? o.shoes : Math.max(f.getY(i) + o.sleeve.value, f.getZ(i) - 0.05, o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
-      const { fabric, front, back } = this.fabric; if (front && (fabric[0] || fabric[1])) { // the cloth of the photos, one colour for each point
-        const A = reader(front.img), B = back && reader(back.img), L = this.body.geometry.attributes.cloth, U = this.body.geometry.attributes.turn, P = this.body.geometry.attributes.position, q = new THREE.Color();
-        for (let i = 0; i < f.count; i++) {
-          const part = sh.getX(i), up = part > 0 && f.getX(i) > 0; if ((part < 0 && part > -2.5) || (part < -2.5 && f.getW(i) > 1.5) || !(up ? fabric[0] : fabric[1])) continue;
-          if (part > 0 && Math.max(f.getY(i) + o.sleeve.value, f.getZ(i) - 0.05, o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0) continue;
-          const s = P.getX(i) > 0 ? 1 : 0, w = Math.min(1, Math.max(0, U.getX(i) * 2.5 + 0.5)), arm = up && U.getY(i) > 0.5, name = up ? (arm ? 'arm' + s : 'top') : fabric[2] ? 'tube' : 'leg' + s, u = up && !arm ? L.getX(i) : L.getZ(i), v = up && !arm ? L.getY(i) : L.getW(i), a = A(name, fold(u), v), b = B ? B(name, fold(u), v) : name === 'top' && fabric[3] < 0 ? A(name, again(u), 0.17 + Math.abs(v - 0.17)) : A(name, fold(u), v);
-          q.setRGB(...a.map((x, k) => (x * w + b[k] * (1 - w)) / 255), THREE.SRGBColorSpace).toArray(c, i * 3);
-        }
-      }
+      const { fabric, front, back } = this.fabric, cloth = front && (fabric[0] || fabric[1]), A = cloth && reader(front.img), B = cloth && back && reader(back.img), L = this.body.geometry.attributes.cloth, U = this.body.geometry.attributes.turn, P = this.body.geometry.attributes.position, q = new THREE.Color(), mix = (T, k, i, j, l, b, c) => (j === undefined ? T.getComponent(i, k) : T.getComponent(i, k) * (1 - b - c) + T.getComponent(j, k) * b + T.getComponent(l, k) * c);
+      // The colour at a corner, or anywhere inside a triangle: plain, or from the cloth of the photos.
+      const at = (i, j, l, b, c) => {
+        const g = (T, k) => mix(T, k, i, j, l, b, c), part = sh.getX(i), fx = g(f, 0), fw = g(f, 3), open = Math.max(g(f, 1) + o.sleeve.value, g(f, 2) - 0.05, o.hem.value > 0 ? o.hem.value - fw : -9) > 0;
+        q.copy((part < -2.5 ? (fw > 0.5 && fx < 4.5 ? o.trim : o.trousers) : part < 0 ? o.shoes : open ? o.bare : fx > 0 ? o.shirt : o.trousers).value);
+        const up = part > 0 && fx > 0; if (!cloth || (part < 0 && part > -2.5) || (part < -2.5 && fw > 1.5) || !(up ? fabric[0] : fabric[1]) || (part > 0 && open)) return q;
+        const s = g(P, 0) > 0 ? 1 : 0, w = Math.min(1, Math.max(0, g(U, 0) * 2.5 + 0.5)), arm = up && g(U, 1) > 0.5, name = up ? (arm ? 'arm' + s : 'top') : fabric[2] ? 'tube' : 'leg' + s, u = g(L, up && !arm ? 0 : 2), v = g(L, up && !arm ? 1 : 3), a = A(name, fold(u), v), z = B ? B(name, fold(u), v) : name === 'top' && fabric[3] < 0 ? A(name, again(u), 0.17 + Math.abs(v - 0.17)) : a;
+        return q.setRGB(...a.map((x, k) => (x * w + z[k] * (1 - w)) / 255), THREE.SRGBColorSpace);
+      };
+      for (let i = 0; i < f.count; i++) at(i).toArray(c, i * 3);
       h.setAttribute('color', new THREE.BufferAttribute(c, 3)); const w = new THREE.Mesh(h, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), p = this.body.children[0], b = new THREE.Mesh(p.geometry, p.userData.own || p.material);
-      w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); for (const l of this.printed || []) { const t = new THREE.Mesh(l.geometry, l.userData.own); t.name = l.name; w.add(t); } all.add(w);
+      w.name = 'Body'; w.userData.fine = at; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); for (const l of this.printed || []) { const t = new THREE.Mesh(l.geometry, l.userData.own); t.name = l.name; t.userData.raised = l.raised; w.add(t); } all.add(w);
     }
     if (this.crew && this.oval) { const drop = []; for (const p of this.crew) if (p.root) { const o = p.v.group(); o.position.copy(p.root.position); o.scale.copy(p.root.scale); all.add(o); } all.traverse((x) => { if (x.name === 'Base') drop.push(x); }); for (const x of drop) x.removeFromParent(); const b = new THREE.Mesh(this.oval.geometry, this.oval.userData.own); b.name = 'Base'; all.add(b); }
     return all;
@@ -504,6 +505,24 @@ export class Viewer {
     all.scale.setScalar(0.01); // centimetres to metres
     return new Blob([await new GLTFExporter().parseAsync(all, { binary: true })], { type: 'model/gltf-binary' });
   }
+  /** The stand under a head without a body. */
+  foot(all) {
+    const { uv, base, pid, index } = this.res, P = this.solid.attributes.position.array, ring = new THREE.Box3(), p = new THREE.Vector3();
+    const isBase = (i) => Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4;
+    for (const i of index) if (isBase(i)) ring.expandByPoint(p.fromArray(P, pid[i] * 3));
+     all.computeBoundingBox();
+    const c = ring.getCenter(new THREE.Vector3()), r = ring.getSize(new THREE.Vector3()).multiplyScalar(0.5), low = all.boundingBox.min.y - 0.4;
+    // A column that ends inside the neck, on a foot wide enough to stand safely.
+    const post = new THREE.CylinderGeometry(1, 1.04, ring.max.y + 0.6 - (low - 0.7), 72); post.scale(r.x * 0.84, 1, r.z * 0.8); post.translate(c.x, (ring.max.y + 0.6 + low - 0.7) / 2, c.z);
+    const foot = new THREE.CylinderGeometry(1, 1.05, 1.4, 96); foot.scale(r.x * 1.12, 1, r.z * 1.2); foot.translate(c.x, low - 0.7, c.z);
+    return [post, foot];
+  }
+  /** Everything in colour for a colour printer: OBJ with one picture, as ZIP. */
+  async obj(height = 100, stand = true) {
+    const all = this.group();
+    if (!this.body && !this.shirt && stand) { const g = this.solid.clone().applyMatrix4(this.head.matrix), c = new THREE.Color(this.neckColour() || 0x888888); this.foot(g).forEach((q, i) => { const m = new THREE.Mesh(q, new THREE.MeshStandardMaterial({ color: i ? 0x3a3f42 : c })); m.name = 'Stand'; all.add(m); }); }
+    return colourFile(all, height);
+  }
   /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
   printable(stand, bare) {
     const parts = [this.solid, ...this.worn.map((h) => h.geometry)].map((g) => { const c = new THREE.BufferGeometry(); c.setAttribute('position', g.attributes.position.clone()); if (g.index) c.setIndex(g.index.clone()); return c; }).map((g) => g.applyMatrix4(this.head.matrix)), two = !bare && this.crew && this.oval;
@@ -512,15 +531,7 @@ export class Viewer {
     if (this.body) for (const m of this.printed || []) { m.thick ??= m.raised(0.85); const g = m.thick.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
     else if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
     else if (stand) {
-      const { uv, base, pid, index } = this.res, P = this.solid.attributes.position.array, ring = new THREE.Box3(), p = new THREE.Vector3();
-      const isBase = (i) => Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4;
-      for (const i of index) if (isBase(i)) ring.expandByPoint(p.fromArray(P, pid[i] * 3));
-      const all = parts[0]; all.computeBoundingBox();
-      const c = ring.getCenter(new THREE.Vector3()), r = ring.getSize(new THREE.Vector3()).multiplyScalar(0.5), low = all.boundingBox.min.y - 0.4;
-      // A column that ends inside the neck, on a foot wide enough to stand safely.
-      const post = new THREE.CylinderGeometry(1, 1.04, ring.max.y + 0.6 - (low - 0.7), 72); post.scale(r.x * 0.84, 1, r.z * 0.8); post.translate(c.x, (ring.max.y + 0.6 + low - 0.7) / 2, c.z);
-      const foot = new THREE.CylinderGeometry(1, 1.05, 1.4, 96); foot.scale(r.x * 1.12, 1, r.z * 1.2); foot.translate(c.x, low - 0.7, c.z);
-      parts.push(post, foot);
+      parts.push(...this.foot(parts[0]));
     }
     const pos = [];
     for (const g of parts) { const f = g.index ? g.toNonIndexed() : g; pos.push(f.attributes.position.array); }

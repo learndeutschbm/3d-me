@@ -93,5 +93,6 @@ function raised(c, W, H, point, lift, high) {
   for (let j = 0; j < nh; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, e = a + nx + 1, f = e + 1; idx.push(a, e, b, b, e, f, n + a, n + b, n + e, n + b, n + f, n + e); }
   const side = (a, b) => idx.push(a, b, n + a, b, n + b, n + a);
   for (let i = 0; i < nx; i++) { side(i, i + 1); side(nh * (nx + 1) + i + 1, nh * (nx + 1) + i); } for (let j = 0; j < nh; j++) { side((j + 1) * (nx + 1), j * (nx + 1)); side(j * (nx + 1) + nx, (j + 1) * (nx + 1) + nx); }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals(); return geo;
+  const uv = new Float32Array(n * 4); for (let q = 0; q < n * 2; q++) { uv[q * 2] = (q % n % (nx + 1)) / nx; uv[q * 2 + 1] = 1 - (q % n / (nx + 1) | 0) / nh; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); return geo;
 }
