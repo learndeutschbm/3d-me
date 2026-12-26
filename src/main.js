@@ -244,7 +244,7 @@ async function reopen(e) {
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
     screen('result'); viewer ??= new Viewer($('three'));
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
     await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; kept(); sync(); fit();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
@@ -308,7 +308,7 @@ function wrap(k) {
   return { bottom: k, plain: now ? plain : null, ...plain, ...(now || {}), ...(k === 'saree' && d.top === 'long' ? { top: 'tee' } : {}) };
 }
 chips($('styles'), 'hairIs', HAIR, hairStyle);
-for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear(kind === 'bottom' ? wrap(k) : { [kind]: k }));
+for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear(kind === 'bottom' ? wrap(k) : { [kind]: k, ...(kind === 'top' ? { long: null } : {}) }));
 document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () => {
   const f = b.dataset.figure, d = viewer.dress; if (f === 'head') return wear({ on: false });
   const other = d.sex !== f, seen = other && bodyPhotos.front && d.size;
@@ -316,7 +316,7 @@ document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () =
   if (seen) await remeasure(d.size?.height, true);
 });
 for (const kind of ['build', 'pose', 'arms']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => wear({ [kind]: +b.dataset[kind], ...(kind === 'build' && viewer.dress.size ? { size: { height: viewer.dress.size.height } } : {}) }));
-document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { const k = i.dataset.cloth; viewer.dress[k] = i.value; viewer.body?.userData.own[k === 'skin' ? 'bare' : k].value.set(i.value); });
+document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { const k = i.dataset.cloth, C = viewer.dress.cloth, part = { shirt: 'top', trousers: 'low' }[k]; viewer.dress[k] = i.value; if (C?.[part]) { viewer.dress.cloth = { ...C, [part]: false }; viewer.body?.userData.own.fabric.value.setComponent(part === 'top' ? 0 : 1, 0); if (viewer.fabric) viewer.fabric.fabric[part === 'top' ? 0 : 1] = 0; showCloth(); } viewer.body?.userData.own[k === 'skin' ? 'bare' : k].value.set(i.value); });
 document.querySelectorAll('[data-move]').forEach((b) => b.onclick = () => viewer.move(b.dataset.move));
 const resize = (k, v) => { const d = viewer.dress, s = { ...(d.size || {}) }; if (v) s[k] = v; else delete s[k]; wear({ size: s }); };
 $('tall').onchange = () => { const v = +$('tall').value; if (v >= 120 && v <= 215) { const s = viewer.dress.size; if (s?.levels && bodyPhotos.front) remeasure(v); else resize('height', v); } else say('Enter a height from 120 to 215 cm.', 4000); };
@@ -339,7 +339,7 @@ function syncPrint() {
 async function syncBody() {
   const d = viewer.dress, on = d.on;
   $('dress').hidden = !on; $('parts-go').hidden = !on; $('stand').parentElement.hidden = on;
-  press('figure', on ? d.sex : 'head'); press('build', String(d.build)); press('pose', String(d.pose)); press('arms', String(d.arms || 0)); syncPrint(); press('top', d.top || 'long'); press('bottom', d.bottom || 'trousers'); press('footwear', d.footwear || 'shoes'); press('hairIs', viewer.hair || 'own');
+  press('figure', on ? d.sex : 'head'); press('build', String(d.build)); press('pose', String(d.pose)); press('arms', String(d.arms || 0)); syncPrint(); showCloth(); press('top', d.top || 'long'); press('bottom', d.bottom || 'trousers'); press('footwear', d.footwear || 'shoes'); press('hairIs', viewer.hair || 'own');
   for (const i of document.querySelectorAll('[data-cloth]')) { const k = i.dataset.cloth, own = viewer.body?.userData.own; i.value = k === 'skin' ? (own ? '#' + own.bare.value.getHexString() : i.value) : d[k] || '#c9a24a'; } $('trim-box').hidden = !CLOTHS[d.bottom];
   if (!on) return;
   const n = natural(await loadBody(), d), s = d.size || {}; $('tall').value = Math.round(n.height);
@@ -376,19 +376,22 @@ let found = null;
 async function remeasure(height, dress) { // dress: also put on the clothes that were found
   await reading(78, 'Measuring chest, waist, hips, arms and legs');
   const D = await loadBody(), d = viewer.dress, m = measureBody(bodyPhotos, height || natural(D, d).height, natural(D, { ...d, size: { height } }), d.sex);
-  found = m; await reading(90, dress ? 'Reading the clothes and their colours' : 'Changing the figure');
-  await wear({ size: m.size, build: 1, ...(dress ? m.clothes : {}) });
+  found = m; await reading(84, dress ? 'Reading the clothes, patterns and logos' : 'Changing the figure');
+  if (dress) { const s = m.sheets(), jpg = (q) => q?.canvas.toDataURL('image/jpeg', 0.88); m.cloth = { front: jpg(s[0]), back: jpg(s[1]) || null, top: s[0].top && s[1]?.top !== false, low: s[0].low && s[1]?.low !== false, tube: s[0].tube, plain: m.plain }; delete m.sheets; await reading(94, 'Dressing the figure'); } else m.cloth = viewer.dress.cloth;
+  await wear({ size: m.size, build: 1, ...(dress ? { ...m.clothes, cloth: m.cloth } : {}) });
   await reading(100, 'Done'); setTimeout(readOver, 900); showFound();
 }
+function showCloth() { const C = viewer?.dress.cloth, on = !!(C?.top || C?.low); $('real-cloth').hidden = !C; document.querySelectorAll('[data-real]').forEach((b) => b.setAttribute('aria-pressed', on === (b.dataset.real === '1'))); }
+document.querySelectorAll('[data-real]').forEach((b) => b.onclick = () => { const C = viewer.dress.cloth, on = b.dataset.real === '1'; if (C && !busy) wear({ cloth: { ...C, top: on, low: on } }); });
 function showFound() {
   const m = found; $('found').hidden = !m; if (!m) return;
-  const c = m.clothes, s = m.size.seen, q = m.quality, more = !bodyPhotos.side ? 'Add a side photo for a truer depth.' : !bodyPhotos.back ? 'Add a back photo to read the clothes from behind too.' : '';
+  const c = m.clothes, s = m.size.seen, q = m.quality;
   $('body-say').textContent = `Over the clothes: chest ${Math.round(s.chest)}, waist ${Math.round(s.waist)}, hips ${Math.round(s.hips)} cm.`;
   $('found-list').replaceChildren(...[[c.bottom === 'saree' ? ['Blouse'] : TOPS[c.top], c.shirt], [BOTTOMS[c.bottom], c.trousers], c.trim && c.trim !== c.trousers && [['Border'], c.trim], [SHOES[c.footwear], c.shoes]].filter(Boolean).map(([name, col]) => { const li = document.createElement('li'), dot = document.createElement('i'); if (col) dot.style.background = col; else dot.hidden = true; li.append(dot, name[0]); return li; }));
   $('found-sure').textContent = `Read clearly: body ${q.all}%, clothes ${q.clothes}%.`;
-  $('found-tip').textContent = [q.armsTouch ? 'The arms touch the body. Hold them a little away for a better waist.' : '', q.patterned.length ? `The ${q.patterned.join(' and the ')} has several colours; the main one is used.` : '', more].filter(Boolean).join(' ');
+  $('found-tip').textContent = [q.armsTouch ? 'The arms touch the body. Hold them a little away for a better waist.' : '', bodyPhotos.back ? '' : 'The back of the clothes is guessed until you add a back photo.', bodyPhotos.side ? '' : 'Add a side photo for a truer depth.'].filter(Boolean).join(' ');
 }
-$('found-wear').onclick = () => { if (found && !busy) wear({ ...found.clothes }); };
+$('found-wear').onclick = () => { if (found && !busy) wear({ ...found.clothes, cloth: found.cloth }); };
 drawBody();
 
 // ---- Print size

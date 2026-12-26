@@ -1,14 +1,9 @@
+import { far, lab } from './colour.js';
+import { sheet } from './fabric.js';
 // Works out what a person wears from the photos: colours, kind of top, kind of trousers or skirt, shoes.
 // Rows are followed from the hips to the ankles: where bare skin begins, whether there is a gap between the legs, how wide the cloth is.
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t;
 const hex = (c) => '#' + c.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
-// A colour space in which equal steps look about equally different.
-function lab([r, g, b]) {
-  const l = [r, g, b].map((v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; }), f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116), x = f((0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.9505), y = f(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]), z = f((0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.089);
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-}
-// Shade counts half: a fold in shadow is still the same cloth.
-const far = (a, b) => { const p = lab(a), q = lab(b); return Math.hypot((p[0] - q[0]) * 0.5, p[1] - q[1], p[2] - q[2]); };
 const inside = (f, x, y, sure = 0.7) => x >= 0 && y >= 0 && x < f.w && y < f.h && f.mask.data[clamp(Math.round(y / f.h * f.mask.h), 0, f.mask.h - 1) * f.mask.w + clamp(Math.round(x / f.w * f.mask.w), 0, f.mask.w - 1)] > sure;
 const pixel = (f, x, y) => { const k = (Math.round(clamp(y, 0, f.h - 1)) * f.w + Math.round(clamp(x, 0, f.w - 1))) * 4; return [f.px[k], f.px[k + 1], f.px[k + 2]]; };
 /** The colour most of these pixels share, and how many share it. */
@@ -22,14 +17,14 @@ function main(list) {
 }
 
 /** photos from readBody, l: shoulder and hip lines, px: pixels in one cm of the front photo; own: sizes of the ready-made body; sex: what the person chose. */
-export function readClothes(photos, frame, own, sex) {
+export function readClothes(photos, frame, own, sex, wide) {
   const flat = [photos.front, photos.back].filter(Boolean), f0 = photos.front, spot = (f, i, j, t) => [mix(f.p[i][0], f.p[j][0], t), mix(f.p[i][1], f.p[j][1], t)];
   const patch = (f, x, y, r = 2) => { const a = []; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (inside(f, x + i, y + j)) a.push(pixel(f, x + i, y + j)); return a; };
   const skin = main([spot(f0, 0, 9, 0.5), spot(f0, 0, 10, 0.5), spot(f0, 2, 9, 0.6), spot(f0, 5, 10, 0.6), spot(f0, 0, 9, 0.7), spot(f0, 0, 10, 0.7)].flatMap(([x, y]) => patch(f0, x, y))).c;
   const looks = (f) => { // the same skin can be darker in the photo from behind: the hands tell
     const hand = main([[15, 19], [16, 20]].flatMap(([a, b]) => patch(f, ...spot(f, a, b, 0.6)))); return hand && far(hand.c, skin) < 22 ? [skin, hand.c] : [skin]; };
   const views = flat.map((f) => {
-    const { px, l } = frame(f), skins = looks(f), bare = (c, cloth) => { const s = Math.min(...skins.map((k) => far(c, k))); return s < 17 && (!cloth || s < far(c, cloth)); };
+    const { px, l } = frame(f), skins = looks(f), bare = (c, cloth, lim = 17) => { const s = Math.min(...skins.map((k) => far(c, k))); return s < lim && (!cloth || s < far(c, cloth)); };
     const flip = f.p[11][0] > f.p[12][0] ? 1 : -1; // which side of the picture the person's left is on
     const trunk = []; for (let t = 0.12; t < 0.86; t += 0.02) for (let u = -1; u <= 1; u += 0.08) { const x = mix(l.sx, l.hx, t) + u * own.levels[3].w * 0.36 * px, y = mix(l.s, l.h, t); if (inside(f, x, y)) trunk.push({ t, u: u * flip, c: pixel(f, x, y) }); } // u > 0: the person's left
     // Down both legs, from the hips (0) to the ankles (1).
@@ -50,7 +45,7 @@ export function readClothes(photos, frame, own, sex) {
 
   // ---- Lower part. One tube round both legs, or two legs?
   const end = avg((v) => v.end), wideAt = (t) => avg((v) => { const r = v.rows[Math.round(clamp(t, 0, 1) * 48)]; return r.out; }), oneAt = (t) => avg((v) => v.rows[Math.round(t * 48)].one);
-  const last = Math.max(0.12, Math.min(end, 0.92) - 0.06), tube = views.every((v) => v.shut > Math.min(last, 0.68) - 0.04) && wideAt(last) > wideAt(0.06) * 0.74;
+  const last = Math.max(0.12, Math.min(end, 0.92) - 0.06), tube = views.some((v) => v.shut > Math.min(last, 0.68) - 0.04) && wideAt(last) > wideAt(0.06) * 0.74;
   const cloth = (v, from, to) => { const a = []; for (const r of v.rows) if (r.t >= from && r.t <= to) for (let k = 0; k <= 10; k++) for (const x of tube ? [mix(r.L - 4 * v.px, r.R + 4 * v.px, k / 10)] : [r.a + (k - 5) * 0.8 * v.px, r.b + (k - 5) * 0.8 * v.px]) if (inside(v.f, x, r.y)) { const c = pixel(v.f, x, r.y); if (!v.bare(c, v.upper?.c)) a.push(c); } return a; };
   const both = (lists) => { const m = lists.map((a) => main(a)).filter(Boolean); if (!m.length) return null; if (m[1] && far(m[0].c, m[1].c) < 22) return { c: [0, 1, 2].map((k) => (m[0].c[k] + m[1].c[k]) / 2), share: (m[0].share + m[1].share) / 2 }; return m[0]; };
   const lower = both(views.map((v) => cloth(v, 0.1, Math.min(last, 0.8)))) || { c: [60, 60, 70], share: 0 };
@@ -90,6 +85,14 @@ export function readClothes(photos, frame, own, sex) {
   const tall = !foot && (!tube || bottom === 'skirt') && shin && far(shin.c, feet.c) < 13 && far(shin.c, lower.c) > 16 && !front.bare(shin.c, lower.c), light = lab(feet.c)[0];
   const footwear = foot ? 'none' : tall ? 'boots' : light > 68 ? 'sneakers' : 'shoes';
 
-  const out = { top, bottom, footwear, shirt: hex(body.c), trousers: hex(lower.c), ...(foot ? {} : { shoes: hex(feet.c) }), ...(trim ? { trim: hex(trim) } : {}) };
-  return { clothes: out, arm, leg: 1 - end, sure: clamp(0.35 + 0.65 * (body.share * 0.4 + lower.share * 0.4 + sure * 0.2), 0, 1), patterned: [body.share < 0.5 && !drape ? 'top' : '', lower.share < 0.5 ? 'lower part' : ''].filter(Boolean), raw: { end, shut: front.shut, tube, ratio, over, free, wide: [wideAt(0.06), wideAt(last)], shares: [body.share, lower.share], light } };
+  // ---- Where does the top end in each photo? The row at which the colours above and below differ most.
+  for (const v of views) v.hemAt = () => v.hemT ??= (() => {
+    const a = [], hip = v.rows[0].y, ank = v.rows[48].y; for (let y = mix(v.l.s, v.l.h, 0.6); y < mix(hip, ank, Math.min(0.45, v.end * 0.7)); y += Math.max(1, v.px * 0.6)) { const s = [0, 0, 0]; let n = 0; for (let u = -1; u <= 1; u += 0.05) { const x = v.l.hx + u * own.levels[5].w * 0.36 * v.px; if (!inside(v.f, x, y)) continue; const c = pixel(v.f, x, y); if (v.bare(c, lower.c) && v.bare(c, body.c)) continue; const q = lab(c); s[0] += q[0] * 0.7; s[1] += q[1]; s[2] += q[2]; n++; } if (n > 5) a.push([y, ...s.map((z) => z / n)]); }
+    let hem = v.l.h, best = 0; const near = 14, W = Math.max(3, Math.round(near / 0.6));
+    for (let i = 4; i < a.length - 4; i++) { const mean = (p, q) => { const m = [0, 0, 0]; for (let j = p; j < q; j++) for (let k = 0; k < 3; k++) m[k] += a[j][k + 1] / (q - p); return m; }, A = mean(Math.max(0, i - W), i), B = mean(i, Math.min(a.length, i + W)), N = mean(i - 2, i), M = mean(i, i + 2), d = Math.hypot(...A.map((z, k) => z - B[k])) + 0.8 * Math.hypot(...N.map((z, k) => z - M[k])); if (d > best) { best = d; hem = a[i][0]; } }
+    v.hem = best < 7 ? v.l.h : hem; return best < 7 ? 0 : (hem - v.l.s) / (v.l.h - v.l.s); })();
+  const sheets = () => views.map((v) => { v.hemAt();
+    return sheet(v.f, { ...v, tube, end: v.end, lower: lower.c, top: body.c, wide, half: Math.abs(v.f.p[11][0] - v.f.p[12][0]) / 2 }); });
+  const drop = front.hemAt(), out = { top, bottom, footwear, long: drop > 0.95 && !tube ? drop : null, shirt: hex(body.c), trousers: hex(lower.c), ...(foot ? {} : { shoes: hex(feet.c) }), ...(trim ? { trim: hex(trim) } : {}) };
+  return { clothes: out, plain: body.share > 0.82, sheets, arm, leg: 1 - end, sure: clamp(0.35 + 0.65 * (body.share * 0.4 + lower.share * 0.4 + sure * 0.2), 0, 1), patterned: [body.share < 0.5 && !drape ? 'top' : '', lower.share < 0.5 ? 'lower part' : ''].filter(Boolean), raw: { end, shut: front.shut, tube, ratio, over, free, wide: [wideAt(0.06), wideAt(last)], shares: [body.share, lower.share], light } };
 }

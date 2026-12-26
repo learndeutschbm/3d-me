@@ -189,7 +189,7 @@ function sash(fine, nb, P, o) {
   for (let v = 0; v <= V; v++) for (let u = 0; u <= U; u++) { const a = rows[Math.max(0, v - 1)][u], b = rows[Math.min(V, v + 1)][u], c = rows[v][Math.max(0, u - 1)], d = rows[v][Math.min(U, u + 1)], e = [0, 1, 2].map((k) => b[k] - a[k]), g = [0, 1, 2].map((k) => d[k] - c[k]), n = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]], l = Math.hypot(...n) || 1; out.push(n.map((x) => x / l)); }
   for (const s of [1, 0]) for (let v = 0; v <= V; v++) for (let u = 0; u <= U; u++) {
     const t = u / U, r = rows[v][u], n = out[v * (U + 1) + u], tight = Math.exp(-(((t - 0.42) / 0.2) ** 2)), fold = (0.35 + 0.55 * tight) * Math.abs(Math.sin(v / V * Math.PI * (o.robe ? 7 : 6))) ** 0.8 * smooth(0, 0.08, t), h = (0.55 + fold + (s ? 0.5 : 0)) * B, k3 = Math.min(v, V - v) / V;
-    P2.push(r[0] + n[0] * h, r[1] + n[1] * h, r[2] + n[2] * h); K.push(-3); F.push(Math.min(k3 * (1 - 0.4 * tight) * S * 2.6, (1 - t) * 90) / B, v / V, t, 1);
+    P2.push(r[0] + n[0] * h, r[1] + n[1] * h, r[2] + n[2] * h); K.push(-3); F.push(Math.min(k3 * (1 - 0.4 * tight) * S * 2.6, (1 - t) * 90) / B, v / V, t, 2);
   }
   const quad = (a, b, c, d) => T.push(a, b, c, a, c, d);
   for (let v = 0; v < V; v++) for (let u = 0; u < U; u++) { quad(id(0, v, u), id(0, v + 1, u), id(0, v + 1, u + 1), id(0, v, u + 1)); quad(id(1, v, u), id(1, v, u + 1), id(1, v + 1, u + 1), id(1, v + 1, u)); }
@@ -265,6 +265,12 @@ export function shapeBody(D, d) {
   }
   // The body itself without its ready-made shoes; new parts are added behind it.
   const first = D.field.findIndex((v, i) => i % 11 === 5 && v < 0), nb = (first - 5) / 11, fine = refine(D, p, shown, nb, body, { cut, hem, kneeUp, reach, arms: ([0, 1.1, 2][+d.arms] || 0) * (d.sex === 'woman' ? 0.7 : 1) }), P = fine.P, F = fine.F, K = fine.K, T = fine.T, A = fine.A;
+  // A longer top, such as a jacket: its hem lies lower than the ready-made one and stands off a little.
+  if (d.long && !bareLegs) {
+    const at = Math.max(Y(m.shoulderY - d.long * (m.shoulderY - m.hipY)), Y(m.crotchY) + 1.2) * body; let old = 0, c = 0; for (let i = 0; i < fine.n; i++) if (fine.arm[i] < 0.1 && Math.abs(F[i * 4]) < 0.07) { old += P[i * 3 + 1]; c++; } old /= c || 1;
+    if (at < old - 1.2 * body) { const N = normals(P, T, fine.n);
+      for (let i = 0; i < fine.n; i++) { const y = P[i * 3 + 1]; if (fine.arm[i] > 0.1 || F[i * 4] < -4 || y > old + 14 * body) continue; F[i * 4] = Math.max(F[i * 4] > 0 ? F[i * 4] : -9, (y - at) / body / 10); const out = 1.15 * body * smooth(at - 0.15 * body, at + 0.25 * body, y) * smooth(old + 7 * body, old - 0.5 * body, y), l = Math.hypot(N[i * 3], N[i * 3 + 2]) || 1; P[i * 3] += N[i * 3] / l * out; P[i * 3 + 2] += N[i * 3 + 2] / l * out; } }
+  }
   const add = (g) => { const o = P.length / 3; for (const v of g.P) P.push(v); g.K.forEach((v, i) => { K.push(v); for (let k = 0; k < 4; k++) F.push(g.F ? g.F[i * 4 + k] ?? 0 : 0); A.push(0, 0, 0, 0); }); for (const v of g.T) T.push(v + o); };
   const lattice = (D.n - nb) / 2, made = [], ringMid = (s, a) => { const c = [0, 0, 0]; for (let b = 0; b < 36; b++) for (let k = 0; k < 3; k++) c[k] += p[(nb + s * lattice + a * 36 + b) * 3 + k] / 36; return c; };
   for (const s of [0, 1]) {
@@ -307,5 +313,5 @@ export function shapeBody(D, d) {
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2], x = P[i * 3] - neck[0], z = P[i * 3 + 2] - neck[2] - 0.2, r = Math.hypot(x, z); if (h > 0.03 || h < -0.6 || fine.arm[i] > 0.1 || z > 0 || r < 0.5) continue; const t = smooth(-0.6, -0.12, h), more = Math.max(0, 6.2 - r) * t; P[i * 3] += x / r * more; P[i * 3 + 2] += z / r * more; }
   // The stump of the neck hides inside the neck of the head.
   for (let i = 0; i < fine.n; i++) { const h = F[i * 4 + 2]; if (h > 0 && fine.arm[i] < 0.1) { const t = Math.min(1, h / 0.22), q = 1 - 0.68 * t * t * (3 - 2 * t); P[i * 3] = neck[0] + (P[i * 3] - neck[0]) * q; P[i * 3 + 2] = neck[2] + 0.9 + (P[i * 3 + 2] - neck[2] - 0.9) * q; A[i * 4 + 3] *= 0.3; if (h > 0.1) P[i * 3 + 1] -= 1.2 * t * body; } }
-  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, span: m.shoulderX * wide * body };
+  return { pos: new Float32Array(P), field: new Float32Array(F), part: new Float32Array(K), rest: new Float32Array(A), tris: N > 65535 ? new Uint32Array(T) : new Uint16Array(T), neck, chin: Y(q.chin) * body + lift, unit, body, sleeve: cut, hem, kneeUp, arm: fine.arm, joint: Y(m.shoulderY) * body + lift, knee: Y(m.kneeY) * body + lift, span: m.shoulderX * wide * body };
 }
