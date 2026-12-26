@@ -263,6 +263,8 @@ export function reconstruct(tpl, input, step) {
     const m = v.mask, a = Math.round((x - m.x) / m.size * m.w), b = Math.round((y - m.y) / m.size * m.h);
     return a < 0 || b < 0 || a >= m.w || b >= m.h ? 0 : m.data[b * m.w + a] / 255;
   };
+  // Behind a hat or another head nobody can tell whether there is hair.
+  const hidden = (v, x, y) => { const m = v.mask; if (!m?.hide) return false; const a = Math.round((x - m.x) / m.size * m.w), b = Math.round((y - m.y) / m.size * m.h); return a >= 0 && b >= 0 && a < m.w && b < m.h && m.hide[b * m.w + a] > 0; };
   const inside = (v, x, y) => x > 1 && y > 1 && x < v.image.width - 2 && y < v.image.height - 2;
 
   // ---- 3. Hair: where it is, and how far it stands off the skull.
@@ -312,7 +314,7 @@ export function reconstruct(tpl, input, step) {
     let s = prior * 0.12, w = 0.12;
     cams.forEach((v, c) => {
       const g = seenBy[c], x = g.uv[i * 2], y = g.uv[i * 2 + 1];
-      if (!g.seen[i] || !inside(v, x, y)) return;
+      if (!g.seen[i] || !inside(v, x, y) || hidden(v, x, y)) return;
       const k = smooth(0.15, 0.6, g.face[i]) * (v.trust || 1);
       s += k * hairAt(v, x, y); w += k;
       if (v.kind === 'front') bareSkin[i] = smooth(0.3, 0.6, g.face[i]) * (1 - smooth(0.1, 0.4, hairAt(v, x, y)));
@@ -338,7 +340,7 @@ export function reconstruct(tpl, input, step) {
     return [1, x, y, z, x * y, y * z, x * z, x * x - y * y, 3 * z * z - 1];
   };
   // A photo in which the hair was missed, while the others show it clearly, must not shape the hair.
-  const shows = cams.map((v, c) => { let n = 0, all = 0; for (let i = 0; i < np; i++) if (P0[i * 3 + 1] > 10.5 && seenBy[c].seen[i] && inside(v, seenBy[c].uv[i * 2], seenBy[c].uv[i * 2 + 1])) { all++; if (hairAt(v, seenBy[c].uv[i * 2], seenBy[c].uv[i * 2 + 1]) > 0.5) n++; } return all > 20 ? n / all : 1; });
+  const shows = cams.map((v, c) => { let n = 0, all = 0; for (let i = 0; i < np; i++) if (P0[i * 3 + 1] > 10.5 && seenBy[c].seen[i] && inside(v, seenBy[c].uv[i * 2], seenBy[c].uv[i * 2 + 1]) && !hidden(v, seenBy[c].uv[i * 2], seenBy[c].uv[i * 2 + 1])) { all++; if (hairAt(v, seenBy[c].uv[i * 2], seenBy[c].uv[i * 2 + 1]) > 0.5) n++; } return all > 20 ? n / all : 1; });
   const best = Math.max(...shows), blind = shows.map((v) => best > 0.7 && v < 0.4 * best);
   // Hair grows outwards at the sides and more upwards on top.
   const way = new Float32Array(np * 3);
@@ -355,7 +357,7 @@ export function reconstruct(tpl, input, step) {
       let end = null, gap = 0, cutOff = false, own = 0; // own: how far the head itself reaches in this direction
       for (let t = -1; t < 9; t += 0.1) {
         const x = g.uv[i * 2] + dx * t, y = g.uv[i * 2 + 1] + dy * t;
-        if (!inside(v, x, y)) { cutOff = true; break; }
+        if (!inside(v, x, y) || hidden(v, x, y)) { cutOff = true; break; }
         if (g.solid(x, y)) own = Math.max(own, t);
         if (hairAt(v, x, y) > 0.5) { end = t; gap = 0; } else if (end !== null && (gap += 0.1) > 0.5) break;
       }
@@ -388,6 +390,7 @@ export function reconstruct(tpl, input, step) {
     for (const [q, r, w0] of rest) { const c = dot(h, q); if (c > 0.8) { const w = w0 * Math.exp((c - 1) * 34); W += w; s += w * r; } }
     d[i] = clamp(basis(i).reduce((t, v, q) => t + v * co[q], 0) + s / W, 0.3, 0.55 + 6.5 * smooth(2, 8.5, P0[i * 3 + 1]) + 2.2 * smooth(-2.5, -5.5, P0[i * 3 + 2])); // short around the ears and at the neck
   }
+  if (main.hat) for (let i = 0; i < np; i++) { const flat = smooth(3.5, 6, P0[i * 3 + 1] + 0.25 * P0[i * 3 + 2] * -0.4); d[i] = Math.min(d[i], d[i] + (0.45 - d[i]) * flat); } // pressed flat under the hat
   relax(d, 3, 0.4);
   // Carve: in every real photo the hair has to stay inside the hair of that photo.
   for (let round = 0; round < 2; round++) {
@@ -396,7 +399,7 @@ export function reconstruct(tpl, input, step) {
         const g = seenBy[cams.indexOf(v)]; if (!g || blind[cams.indexOf(v)]) return true;
         const from = [pos[i * 3] * v.flip, pos[i * 3 + 1], pos[i * 3 + 2]], w = [way[i * 3] * v.flip, way[i * 3 + 1], way[i * 3 + 2]], k = v.cam.s * zoom(v.cam, from);
         const x = g.uv[i * 2] + dot(v.cam.r1, w) * k * t, y = g.uv[i * 2 + 1] - dot(v.cam.r2, w) * k * t;
-        return !inside(v, x, y) || g.solid(x, y) || hairAt(v, x, y) > 0.35;
+        return !inside(v, x, y) || hidden(v, x, y) || g.solid(x, y) || hairAt(v, x, y) > 0.35;
       });
       let t = d[i]; while (t > 0.35 && !fits(t)) t -= 0.15; d[i] = Math.max(0.3, Math.min(d[i], t + 0.1));
     }
@@ -793,7 +796,31 @@ export function reconstruct(tpl, input, step) {
   bleed(out, TW, H, skinArea, skin);
   // Were the eyes shut in the front photo?
   const span = (a, b) => Math.hypot(main.lm[a][0] - main.lm[b][0], main.lm[a][1] - main.lm[b][1]), gapOf = (t, b, l, r) => span(t, b) / (span(l, r) || 1), shut = (gapOf(159, 145, 33, 133) + gapOf(386, 374, 362, 263)) / 2;
-  return { shut, beard, bare, scalp, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
+  // An open mouth: teeth and tongue come straight from the photo, between the inner edges of the lips.
+  let mouth = null; {
+    const UP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308], LOW = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308], q = (i) => [main.lm[i][0], -main.lm[i][1]], wide = Math.hypot(q(78)[0] - q(308)[0], q(78)[1] - q(308)[1]), open = [82, 13, 312].reduce((s, u, k) => { const l = [87, 14, 317][k]; return s + Math.hypot(q(u)[0] - q(l)[0], q(u)[1] - q(l)[1]); }, 0) / 3 / wide;
+    // The points of the lips can lie wrong in a wide smile. The white of the teeth shows where the mouth really ends.
+    const A = UP.map(q), B = LOW.map(q), side = [q(308)[0] - q(78)[0], q(308)[1] - q(78)[1]].map((v) => v / wide), up2 = [side[1], -side[0]], ref = lumOf(skin), warm = (c) => (c[0] - c[2]) / (c[0] + c[1] + c[2] + 1), sw = warm(skin), pink = (c) => (c[0] - c[1]) / (c[0] + c[1] + c[2] + 1), sp = pink(skin), tooth = (x, y) => { if (!inside(main, x, y)) return false; rgb(main, x, y, tmp); return lumOf(tmp) > ref * 1.06 && (pink(tmp) < sp * 0.62 || warm(tmp) < sw * 0.5) && pink(tmp) < sp * 0.9 + 0.01; };
+    const reach = (p, d) => { let end = 0, miss = 0; for (let t = 0.02; t < 0.32; t += 0.01) { const x = p[0] + up2[0] * d * t * wide, y = p[1] + up2[1] * d * t * wide; if (tooth(x, y)) { end = t; miss = 0; } else if ((miss += 0.01) > 0.045) break; } return end; };
+    const grow = [[A, 1], [B, -1]].map(([l, d]) => { const e = l.map((p, i) => (i === 0 || i === 10 ? 0 : reach(p, d))), m = e.map((v, i) => (i === 0 || i === 10 ? 0 : [e[i - 1], v, e[i + 1]].sort((a, b) => a - b)[1])); return m.map((v, i) => (i === 0 || i === 10 ? 0 : (m[i - 1] + v * 2 + m[i + 1]) / 4)); }), more = Math.max(...grow[0], ...grow[1]);
+    if (more > 0.03) for (const [k, l, d] of [[0, A, 1], [1, B, -1]]) l.forEach((p, i) => { p[0] += up2[0] * d * grow[k][i] * wide; p[1] += up2[1] * d * grow[k][i] * wide; });
+    let bite = 0, all = 0; for (let i = 1; i < 10; i++) for (let v = 0.1; v < 0.95; v += 0.1) { const x = A[i][0] + (B[i][0] - A[i][0]) * v, y = A[i][1] + (B[i][1] - A[i][1]) * v; if (!inside(main, x, y)) continue; all++; if (tooth(x, y)) bite++; else { rgb(main, x, y, tmp); if (lumOf(tmp) < ref * 0.3) bite++; } } // teeth, or the dark inside of an open mouth
+    if ((open > 0.045 || more > 0.05) && (bite > all * 0.3 || (more > 0.09 && bite > all * 0.14))) {
+      const cr = (a, t) => { const s = t * 10, i = Math.min(9, s | 0), f = s - i, g = (k) => a[Math.min(10, Math.max(0, k))], [p0, p1, p2, p3] = [g(i - 1), g(i), g(i + 1), g(i + 2)]; return p1.map((_, k) => 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * f + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f * f + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * f ** 3)); };
+      const spot = (t, v) => { const a = cr(A, t), b = cr(B, t), w = -0.09 + 1.18 * v; return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]; }; // a little over the edge of the lips
+      const near3 = []; for (let k = 0; k < skinTris.length; k += 3) { const s = [skinTris[k], skinTris[k + 1], skinTris[k + 2]]; if (s.every((n) => n < tpl.np && P0[n * 3 + 2] > 5.5 && Math.abs(P0[n * 3]) < 4.6 && P0[n * 3 + 1] < -1 && P0[n * 3 + 1] > -6.5)) near3.push(s); }
+      const nx = 40, ny = 8, on = [], by = [];
+      for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { // the place on the model that shows this part of the photo
+        const [X, Y] = spot(i / nx, j / ny); let best = -1e9, hit = null, close = 1e9, alt = null;
+        for (const [a, b, c] of near3) { const ax = gf.uv[a * 2], ay = gf.uv[a * 2 + 1], bx = gf.uv[b * 2], by2 = gf.uv[b * 2 + 1], cx = gf.uv[c * 2], cy = gf.uv[c * 2 + 1], det = (bx - ax) * (cy - ay) - (cx - ax) * (by2 - ay); if (Math.abs(det) < 1e-9) continue; const u = ((X - ax) * (cy - ay) - (cx - ax) * (Y - ay)) / det, w = ((bx - ax) * (Y - ay) - (X - ax) * (by2 - ay)) / det; const d = (X - ax) ** 2 + (Y - ay) ** 2; if (d < close) { close = d; alt = [a, b, c, 1, 0, 0]; } if (u < -0.01 || w < -0.01 || u + w > 1.01) continue; const z = pos[a * 3 + 2] * (1 - u - w) + pos[b * 3 + 2] * u + pos[c * 3 + 2] * w; if (z > best) { best = z; hit = [a, b, c, 1 - u - w, u, w]; } }
+        const h = hit || alt; on.push(h[0], h[1], h[2]); by.push(h[3], h[4], h[5]);
+      }
+      const tw = 512, th = 176, data = new Uint8ClampedArray(tw * th * 4), lips = [...new Set(on)], tone = [0, 1, 2].map((k) => { const v = lips.map((n) => gain[n * 3 + k]).sort((a, b) => a - b); return clamp(v[v.length >> 1], 0.8, 1.5); }), even = tone.reduce((a, b) => a + b) / 3;
+      for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) { const t = (x + 0.5) / tw, v = (y + 0.5) / th, [X, Y] = spot(t, v), i = (y * tw + x) * 4; rgb(main, clamp(X, 1, main.image.width - 3), clamp(Y, 1, main.image.height - 3), tmp); for (let k = 0; k < 3; k++) data[i + k] = tmp[k] * (even * 0.75 + tone[k] * 0.25); data[i + 3] = 255 * smooth(0, 0.07, v) * smooth(1, 0.93, v) * smooth(0, 0.03, t) * smooth(1, 0.97, t); }
+      mouth = { nx, ny, on: Uint32Array.from(on), by: Float32Array.from(by), data, w: tw, h: th };
+    }
+  }
+  return { shut, mouth, beard, bare, scalp, look: { skin: [...skin], hair: hairCol, eye: eyeCol }, eyes, shape: { ids, X }, rest: P0, relief, skinArea, points: painted, angles: looks.length, pos, hair, index, pid, uv, tris, skinTris, base: [tpl.base[0] / U, tpl.base[1]], longHair: !!hang, texture: { data: out, width: TW, height: H }, curl, strands: hang || curl < 0.25 ? null : growStrands({ pos, nor, near, skinTris, hair, deep: d, curl, views: [main, ...sides].filter((v) => !blind[cams.indexOf(v)]), hairAt, inside, rgb, hairCol }), whiskers: growBeard({ pos, nor, skinTris, stubble, hairCol, col }), length: clamp(usual * 0.3, 0.12, 0.4) + 0.12 * curl, used: 1 + sides.length + (back ? 1 : 0), miss: sides.map((c) => c.miss), bun: !!bun };
 }
 
 export const joinF = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };

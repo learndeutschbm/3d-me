@@ -96,3 +96,18 @@ export function readClothes(photos, frame, own, sex, wide) {
   const drop = front.hemAt(), out = { top, bottom, footwear, long: drop > 0.95 && !tube ? drop : null, shirt: hex(body.c), trousers: hex(lower.c), ...(foot ? {} : { shoes: hex(feet.c) }), ...(trim ? { trim: hex(trim) } : {}) };
   return { clothes: out, plain: body.share > 0.82, sheets, arm, leg: 1 - end, sure: clamp(0.35 + 0.65 * (body.share * 0.4 + lower.share * 0.4 + sure * 0.2), 0, 1), patterned: [body.share < 0.5 && !drape ? 'top' : '', lower.share < 0.5 ? 'lower part' : ''].filter(Boolean), raw: { end, shut: front.shut, tube, ratio, over, free, wide: [wideAt(0.06), wideAt(last)], shares: [body.share, lower.share], light } };
 }
+
+/** The cloth and colour of a top, when nothing else of the body is in the photo. */
+export function topOnly(f, { px, l, sh }) {
+  const spots = [[2, 9, 0.6], [5, 10, 0.6], [0, 9, 0.6], [0, 10, 0.6]].flatMap(([i, j, t]) => { const x = mix(f.p[i][0], f.p[j][0], t), y = mix(f.p[i][1], f.p[j][1], t), a = []; for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) a.push(pixel(f, x + u, y + v)); return a; }), skin = main(spots)?.c || [180, 130, 100], list = [];
+  const bare = (c, cloth, lim = 17) => { const s = far(c, skin); return s < lim && (!cloth || s < far(c, cloth)); };
+  for (let y = l.s; y < Math.min(f.h, l.h); y += 2) for (let x = l.sx - sh * 0.45; x < l.sx + sh * 0.45; x += 2) if (inside(f, x, y)) { const c = pixel(f, x, y); if (!bare(c)) list.push(c); }
+  const m = main(list); if (!m || list.length < 200) return null;
+  const fleshy = (c) => { const q = lab(c), hue = Math.atan2(q[2], q[1]) * 57.3; return q[0] > 25 && q[0] < 88 && Math.hypot(q[1], q[2]) > 17 && hue > 38 && hue < 85; };
+  // Face and neck: all skin that hangs together with the mouth.
+  const mx = (f.p[9][0] + f.p[10][0]) / 2, my = (f.p[9][1] + f.p[10][1]) / 2, nose = f.p[0], down = Math.hypot(mx - nose[0], my - nose[1]), chin = my + down * 0.7, neck = new Uint8Array(f.w * f.h), todo = [], see = (x, y) => { if (x < 0 || y < 0 || x >= f.w || y >= f.h || y > l.s + sh * 0.7 || neck[y * f.w + x]) return; const c = pixel(f, x, y); if (Math.hypot(x - mx, y - my) > down * 1.6 && !bare(c, m.c, 30) && !(fleshy(c) && far(c, m.c) > 13)) return; neck[y * f.w + x] = 1; todo.push(x, y); };
+  see(Math.round(mx), Math.round(my)); while (todo.length) { const y = todo.pop(), x = todo.pop(); see(x - 1, y); see(x + 1, y); see(x, y - 1); see(x, y + 1); }
+  const dark = lab(m.c), hair = (c) => { const q = lab(c); return q[0] < 58 && Math.hypot(q[1], q[2]) < 24 && far(c, m.c) > 20 && dark[0] > 12; }; // hair that hangs over the top
+  const s = sheet(f, { px, l, mirror: (x, y, c) => hair(c) || (y < l.s + sh * 0.3 && Math.abs(x - l.sx) < sh * 0.5 && bare(c, m.c, 32) && lab(c)[0] < 76) || y < chin || neck[Math.round(clamp(y, 0, f.h - 1)) * f.w + Math.round(clamp(x, 0, f.w - 1))] || (y < l.s && far(c, m.c) > 24 && Math.abs(x - l.sx) < sh * 0.2), bare, top: m.c, half: sh / 2, hem: l.h, wide: () => 36 });
+  return s.top ? { colour: hex(m.c), plain: m.share > 0.82, canvas: s.canvas } : null;
+}

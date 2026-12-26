@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadBody, shapeBody, HEAD } from './figure.js';
 import { again, clothUV, fold, GLSL, loadSheet, reader } from './fabric.js';
+import { HATCOLOURS, makeHat } from './hat.js';
 import { setting } from './settings.js';
 import { prints } from './print.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -24,6 +25,7 @@ export const DEPTHS = {
   chin: { name: 'Chin', at: bump(0, -7.3, 10, 2.8, 1.8, 3), reach: 1.5 },
 };
 
+const MOUTH = 0.32; // how far the teeth stand in front of the model's closed mouth, in cm
 export class Viewer {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -41,7 +43,7 @@ export class Viewer {
     this.heat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
     this.marble = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.42 });
     this.bronze = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.38, metalness: 0.35, emissive: 0x24130a });
-    this.dress = { on: false, sex: 'man', size: null, top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, build: 1, pose: 0, arms: 0, print: null, cloth: null, shirt: '#3f5f8f', trousers: '#2c303a', shoes: '#2a1d17' };
+    this.dress = { on: false, sex: 'man', size: null, top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, build: 1, pose: 0, arms: 0, print: null, cloth: null, hat: null, shirt: '#3f5f8f', trousers: '#2c303a', shoes: '#2a1d17' };
     this.look = 'photo'; this.depth = {}; this.tone = { light: 0, warm: 0, eyes: 0, hair: 0 };
     this.home();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
@@ -49,6 +51,53 @@ export class Viewer {
   }
   /** Sharper or quicker picture, from the settings. */
   sharp() { this.renderer.setPixelRatio(setting('quality') === 'fast' ? 1 : Math.min(devicePixelRatio, 2)); this.resize(); }
+  /** A hat on the head as it is now. hat: { kind, main, brim } */
+  putHat() {
+    for (const m of this.hat || []) { m.removeFromParent(); m.geometry.dispose(); m.userData.own.dispose(); } this.hat = null; const h = this.dress.hat; if (!this.head || !h || !HATCOLOURS[h.kind]) return;
+    this.hat = makeHat(h.kind, this.solid.attributes.position.array, this.mate ? -this.side : 1).map(({ geo, brim }) => { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: brim ? h.brim : h.main, roughness: 0.95 })); m.name = 'Hat'; m.userData.own = m.material; (this.head.parent || this.scene).add(m); return m; });
+    this.leanHead(); for (const m of this.hat) m.material = this.look === 'photo' ? m.userData.own : this[this.look];
+  }
+  /** Teeth: a small surface between the lips, a little in front of the closed mouth of the model. */
+  putMouth() {
+    this.teeth?.removeFromParent(); this.teeth?.geometry.dispose(); this.teeth?.userData.own.map.dispose(); this.teeth?.userData.own.dispose(); this.teeth = null; const m = this.res?.mouth; if (!m || !this.head) return;
+    const P = this.solid.attributes.position.array, { nx, ny } = m, row = nx + 1, pos = [], uv = [], idx = [];
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const k = (j * row + i) * 3; for (let q = 0; q < 3; q++) pos.push([0, 1, 2].reduce((s, c) => s + P[m.on[k + c] * 3 + q] * m.by[k + c], 0)); uv.push(i / nx, j / ny); if (i < nx && j < ny) { const a = j * row + i, d = a + row; idx.push(a, d, a + 1, a + 1, d, d + 1); } }
+    // Smooth, and nowhere behind the lips of the model.
+    const z0 = Float32Array.from({ length: pos.length / 3 }, (_, i) => pos[i * 3 + 2]); for (let t = 0; t < 10; t++) { const o = pos.slice(); for (let j = 0; j <= ny; j++) for (let i = 1; i < nx; i++) { const k = j * row + i, up = Math.max(0, j - 1) * row + i, dn = Math.min(ny, j + 1) * row + i; for (let q = 0; q < 3; q++) pos[k * 3 + q] = j && j < ny ? o[k * 3 + q] * 0.4 + (o[(k - 1) * 3 + q] + o[(k + 1) * 3 + q] + o[up * 3 + q] + o[dn * 3 + q]) * 0.15 : o[k * 3 + q] * 0.5 + (o[(k - 1) * 3 + q] + o[(k + 1) * 3 + q]) * 0.25; pos[k * 3 + 2] = Math.max(pos[k * 3 + 2], z0[k]); } }
+    for (let k = 0; k < pos.length / 3; k++) { const t = (k % row) / nx, v = ((k / row) | 0) / ny; pos[k * 3 + 2] += 0.04 + MOUTH * Math.sin(Math.PI * t) ** 0.4 * (0.45 + 0.55 * Math.sin(Math.PI * v) ** 0.5); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    const c = Object.assign(document.createElement('canvas'), { width: m.w, height: m.h }); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(m.data), m.w, m.h), 0, 0); const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.flipY = false; map.anisotropy = 4;
+    this.teeth = new THREE.Mesh(g, new THREE.MeshPhysicalMaterial({ map, transparent: true, roughness: 0.4, specularIntensity: 0.4, side: THREE.DoubleSide })); this.teeth.name = 'Teeth'; this.teeth.userData.own = this.teeth.material; (this.head.parent || this.scene).add(this.teeth); this.teeth.visible = this.look === 'photo'; this.leanHead();
+  }
+  /** Lean the head to one side, around the place where the neck leaves the collar. */
+  leanHead(deg = this.lean || 0) {
+    this.lean = deg; if (!this.head) return; const b = this.body?.position, f = this.figure?.neck, at = b ? new THREE.Vector3(b.x + f[0], b.y + f[1] - 1.5, b.z + f[2]) : new THREE.Vector3(0, -9, -1.5), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -deg * Math.PI / 180), p = at.clone().sub(at.clone().applyQuaternion(q));
+    for (const m of [this.head, this.fur, this.locks, this.beard, this.teeth, ...(this.hat || [])]) if (m) { m.quaternion.copy(q); m.position.copy(p); m.updateMatrix(); }
+  }
+  /** Another figure next to this one, on one base. other: a viewer that already shows it; side: 1 = right in the picture, -1 = left. */
+  setMate(other, side = 1, close = null) { // close: [lean of this head, lean of the other], heads together
+    this.close = close;
+    if (this.mate && this.mate !== other) { this.scene.remove(this.pairUp); this.mate = null; this.leanHead(0); if (this.body) { this.body.rotation.z = 0; } }
+    if (other && !this.mate) { this.mate = other; other.renderer.setAnimationLoop(null); this.pairUp = new THREE.Group(); for (const k of ['head', 'fur', 'locks', 'beard', 'teeth', 'body', 'shirt']) if (other[k]) this.pairUp.add(other[k]); for (const m of other.hat || []) this.pairUp.add(m); this.scene.add(this.pairUp); other.renderer.dispose(); other.renderer.forceContextLoss(); }
+    this.side = side; if (this.dress.hat) this.putHat(); if (this.mate?.dress.hat) { this.mate.side = -side; this.mate.mate = true; this.mate.putHat(); this.mate.mate = null; } this.standTogether(); this.setLook(this.look);
+  }
+  standTogether() {
+    const o = this.mate, b = this.body; this.oval?.removeFromParent(); this.oval?.geometry.dispose(); this.oval = null; if (b) b.children[0].visible = true; if (!o) return; if (!b || !o.body) { this.pairUp.visible = false; return; } this.pairUp.visible = true;
+    const k = this.figure.unit / o.figure.unit, half = (g) => Math.max(g.boundingBox.max.x, -g.boundingBox.min.x), g = this.pairUp; let wide = (half(b.geometry) + half(o.body.geometry) * k) - 0.8, back = 0; this.leanHead(this.close?.[0] || 0); o.leanHead(this.close?.[1] || 0);
+    if (this.close) { back = this.nearest(o, k, wide); wide = this.apart; back = this.figure.unit * 1 > 0 ? back : 0; }
+    g.scale.setScalar(k); // both in the same scale, so the taller one is taller
+    g.position.set(this.side * wide - o.body.position.x * k, b.position.y - o.body.position.y * k, b.position.z - o.body.position.z * k + back); this.apart = wide;
+    b.children[0].visible = o.body.children[0].visible = false;
+    const box = (m, s) => { const q = m.children[0].geometry; q.computeBoundingBox(); return [q.boundingBox.max.z * s, q.boundingBox.min.z * s, q.boundingBox.max.x * s]; }, A = box(b, 1), B = box(o.body, k), z0 = Math.min(A[1], B[1]), z1 = Math.max(A[0], B[0]), rx = (wide + A[2] + B[2]) / 2, rz = (z1 - z0) / 2 + 1, foot = new THREE.CylinderGeometry(1, 1.04, 5.12, 128); foot.scale(rx, 1, rz);
+    foot.translate(b.position.x + (this.side * (wide + B[2]) - this.side * A[2]) / 2, b.position.y - 2.44, b.position.z + (z0 + z1) / 2); this.oval = new THREE.Mesh(foot, b.children[0].userData.own || b.children[0].material); this.oval.name = 'Base'; this.oval.userData.own = this.oval.material; this.scene.add(this.oval);
+  }
+  /** Heads together: how near can the other figure come until head or hair touch? The shorter one stands a little in front. */
+  nearest(o, k, wide) {
+    const front = this.dress.size?.height || (this.dress.sex === 'man' ? 176 : 163), other = o.dress.size?.height || (o.dress.sex === 'man' ? 176 : 163), z0 = (other >= front ? -1 : 1) * 6.5, dy = this.body.position.y - o.body.position.y * k, dz = this.body.position.z - o.body.position.z * k + z0, cell = 1.2, far = new Map(), v = new THREE.Vector3();
+    const cloud = (w, s, y0, zz, sign, put) => { for (const m of [w.head, ...(w.hat || [])]) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i += 2) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrix); put(Math.round((v.y * s + y0) / cell), Math.round((v.z * s + zz) / cell), v.x * s * sign); } } };
+    cloud(this, 1, 0, 0, this.side, (y, z, x) => { const q = y * 1000 + z; if (!(far.get(q) >= x)) far.set(q, x); }); let need = 0; cloud(o, k, dy, dz, -this.side, (y, z, x) => { const a = far.get(y * 1000 + z); if (a !== undefined) need = Math.max(need, a + x); });
+    this.apart = Math.min(wide, Math.max(need - 0.7, wide * 0.52)); return z0;
+  }
   resize() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement.parentElement;
     if (!w || !h) return;
@@ -74,8 +123,9 @@ export class Viewer {
     const b = this.solid && (this.solid.computeBoundingBox(), this.solid.boundingBox.clone());
     if (b && this.body) b.union(this.body.geometry.boundingBox.clone().translate(this.body.position));
     if (b && this.locks) { const p = this.res.strands.pos; for (let i = 1; i < p.length; i += 30) if (p[i] > b.max.y) b.max.y = p[i]; }
+    let mid = 0; if (b && this.mate && this.pairUp.visible) { b.union(new THREE.Box3().setFromObject(this.oval)); const h = this.mate.solid; h.computeBoundingBox(); b.union(h.boundingBox.clone().applyMatrix4(new THREE.Matrix4().compose(this.pairUp.position, new THREE.Quaternion(), this.pairUp.scale))); mid = (b.min.x + b.max.x) / 2; }
     const y = b ? (b.min.y + b.max.y) / 2 - (this.body ? 8 : 1.6) : 0.6, far = b ? 60 * Math.max(1, (b.max.x - b.min.x) / (this.body ? 32 : 21), (b.max.y - b.min.y) / (this.body ? 27.5 : 26.5)) : 60;
-    this.controls.maxDistance = Math.max(130, far * 1.6); this.controls.target.set(0, y, 0); this.camera.position.set(0, y + (this.body ? 6 : 1.5), far);
+    this.controls.maxDistance = Math.max(130, far * 1.6); this.controls.target.set(mid, y, 0); this.camera.position.set(mid, y + (this.body ? 6 : 1.5), far);
   }
 
   /** Put the head on a body, change it, or take it off. */
@@ -151,7 +201,7 @@ export class Viewer {
       this.body.position.set(0, -7.2 - made.chin, this.neckAt().z - neck[2] - 0.5);
       base.position.y = 0; this.body.add(base); this.scene.add(this.body);
     }
-    this.bend(); await this.setPrint(); if (was !== this.dress.on) this.home();
+    this.bend(); await this.setPrint(); this.putHat(); this.standTogether(); if (was !== this.dress.on) this.home();
   }
   /** Names and logos on the clothes. They sit on the body as thin patches; statues and prints get raised letters. */
   async setPrint(change) {
@@ -263,7 +313,7 @@ export class Viewer {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(res.shirt.pos, 3)); g.setIndex(new THREE.BufferAttribute(res.shirt.tris, 1)); g.computeVertexNormals();
       this.shirt = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: res.shirt.colour, roughness: 0.9 })); this.shirt.name = 'Shirt'; this.scene.add(this.shirt);
     }
-    this.bend(); this.setLook(this.look); this.home(); this.resize(); const back = () => { if (eye) { this.camera.position.copy(eye[0]); this.controls.target.copy(eye[1]); } else this.home(); }; back(); return this.dress.on ? this.setBody().then(back).catch(() => {}) : Promise.resolve();
+    this.bend(); this.putHat(); this.leanHead(this.lean || 0); this.setLook(this.look); this.home(); this.resize(); const back = () => { if (eye) { this.camera.position.copy(eye[0]); this.controls.target.copy(eye[1]); } else this.home(); }; back(); return this.dress.on ? this.setBody().then(back).catch(() => {}) : Promise.resolve();
   }
 
   /** Single hairs, drawn as fine lines that catch the light along their length. */
@@ -307,7 +357,7 @@ export class Viewer {
       if (Math.abs(uv[i * 2] - base[0]) < 1e-4 && Math.abs(uv[i * 2 + 1] - base[1]) < 1e-4) { N[i * 3] = 0; N[i * 3 + 1] = -1; N[i * 3 + 2] = 0; }
     }
     this.solid.attributes.position.needsUpdate = g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
-    g.computeBoundingSphere();
+    g.computeBoundingSphere(); this.putMouth();
   }
 
   /** Colour sliders: brightness and warmth of the skin, brightness of the hair. Values run from -1 to 1. */
@@ -327,8 +377,8 @@ export class Viewer {
 
   clear() {
     if (this.body) { this.scene.remove(this.body); this.body.geometry.dispose(); this.body = null; }
-    for (const m of [this.head, this.fur, this.locks, this.beard, this.shirt]) if (m) { this.scene.remove(m); m.geometry.dispose(); }
-    this.fur?.material.dispose(); this.locks?.material.dispose(); this.beard?.material.dispose(); this.locks = this.beard = null; this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
+    for (const m of [this.head, this.fur, this.locks, this.beard, this.shirt, this.teeth, ...(this.hat || [])]) if (m) { m.removeFromParent(); m.geometry.dispose(); }
+    this.fur?.material.dispose(); this.locks?.material.dispose(); this.beard?.material.dispose(); this.locks = this.beard = this.teeth = null; this.skin?.dispose(); this.map?.dispose(); this.fine?.dispose(); this.solid?.dispose();
   }
   setLook(look) {
     this.look = look;
@@ -340,6 +390,9 @@ export class Viewer {
       if (statue && !m.solid) { m.solid = new THREE.Mesh(m.raised(0.55), this[look]); m.solid.name = 'Raised'; this.body.add(m.solid); }
       if (m.solid) { m.solid.visible = statue; if (statue) m.solid.material = this[look]; }
     }
+    if (this.mate) { this.mate.setLook(look); if (this.oval) this.oval.material = look === 'photo' ? this.oval.userData.own : this[look]; }
+    if (this.teeth) this.teeth.visible = look === 'photo';
+    for (const m of this.hat || []) m.material = look === 'photo' ? m.userData.own : this[look];
     if (this.fur) this.fur.visible = look === 'photo'; for (const l of [this.locks, this.beard]) if (l) l.visible = look === 'photo';
     if (this.shirt) { this.shirt.material = look === 'photo' ? new THREE.MeshStandardMaterial({ color: this.res.shirt.colour, roughness: 0.9 }) : this[look]; }
   }
@@ -368,11 +421,10 @@ export class Viewer {
     } finally { [cam.aspect, cam.fov] = was; cam.updateProjectionMatrix(); this.renderer.setPixelRatio(ratio); this.renderer.setSize(size.x, size.y, false); this.renderer.render(this.scene, cam); }
     return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error('picture'))), 'image/jpeg', 0.92));
   }
-  async glb() {
-    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  group() {
     const g = this.head.geometry.clone(); g.deleteAttribute('hair');
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head';
-    const all = new THREE.Group(); all.add(m); if (this.shirt) all.add(this.shirt.clone());
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: this.map, roughness: 0.75 })); m.name = 'Head'; m.position.copy(this.head.position); m.quaternion.copy(this.head.quaternion);
+    const all = new THREE.Group(); all.add(m); if (this.teeth) { const q = new THREE.Mesh(this.teeth.geometry, this.teeth.userData.own); q.name = 'Teeth'; q.position.copy(this.teeth.position); q.quaternion.copy(this.teeth.quaternion); all.add(q); } for (const h of this.hat || []) { const q = new THREE.Mesh(h.geometry, h.userData.own); q.name = 'Hat'; q.position.copy(h.position); q.quaternion.copy(h.quaternion); all.add(q); } if (this.shirt) all.add(this.shirt.clone());
     if (this.body) {
       const o = this.body.userData.own, f = this.body.geometry.attributes.field, sh = this.body.geometry.attributes.shoe, c = new Float32Array(f.count * 3), h = this.body.geometry.clone(); h.deleteAttribute('field'); h.deleteAttribute('shoe'); for (const k of ['rest', 'cloth', 'turn']) h.deleteAttribute(k);
       for (let i = 0; i < f.count; i++) (sh.getX(i) < -2.5 ? (f.getW(i) > 0.5 && f.getX(i) < 4.5 ? o.trim : o.trousers) : sh.getX(i) < 0 ? o.shoes : Math.max(f.getY(i) + o.sleeve.value, f.getZ(i), o.hem.value > 0 ? o.hem.value - f.getW(i) : -9) > 0 ? o.bare : f.getX(i) > 0 ? o.shirt : o.trousers).value.toArray(c, i * 3);
@@ -388,13 +440,19 @@ export class Viewer {
       h.setAttribute('color', new THREE.BufferAttribute(c, 3)); const w = new THREE.Mesh(h, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })), p = this.body.children[0], b = new THREE.Mesh(p.geometry, p.userData.own || p.material);
       w.name = 'Body'; w.position.copy(this.body.position); b.name = 'Base'; w.add(b); for (const l of this.printed || []) { const t = new THREE.Mesh(l.geometry, l.userData.own); t.name = l.name; w.add(t); } all.add(w);
     }
+    if (this.mate && this.pairUp.visible) { const o = this.mate.group(), drop = []; for (const q of [all, o]) q.traverse((x) => { if (x.name === 'Base') drop.push(x); }); for (const x of drop) x.removeFromParent(); o.position.copy(this.pairUp.position); o.scale.copy(this.pairUp.scale); all.add(o); const b = new THREE.Mesh(this.oval.geometry, this.oval.userData.own); b.name = 'Base'; all.add(b); }
+    return all;
+  }
+  async glb() {
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js'), all = this.group();
     all.scale.setScalar(0.01); // centimetres to metres
     return new Blob([await new GLTFExporter().parseAsync(all, { binary: true })], { type: 'model/gltf-binary' });
   }
   /** The printable solid in centimetres, with a flat stand under the neck if wanted. */
-  printable(stand) {
-    const parts = [this.solid.clone()];
-    if (this.body) for (const m of [this.body, this.body.children[0]]) { const g = m.geometry.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
+  printable(stand, bare) {
+    const parts = [this.solid, ...(this.hat || []).map((h) => h.geometry)].map((g) => g.clone().applyMatrix4(this.head.matrix)), two = !bare && this.mate && this.pairUp.visible;
+    if (two) { const g = this.mate.printable(false, true); g.scale(...this.pairUp.scale.toArray()); g.translate(...this.pairUp.position.toArray()); parts.push(g, this.oval.geometry.clone()); }
+    if (this.body) for (const m of two || bare ? [this.body] : [this.body, this.body.children[0]]) { const g = m.geometry.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
     if (this.body) for (const m of this.printed || []) { m.thick ??= m.raised(0.85); const g = m.thick.clone(); g.translate(...this.body.position.toArray()); parts.push(g); }
     else if (this.shirt) parts.push(this.shirt.geometry.clone()); // stands on its own
     else if (stand) {

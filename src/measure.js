@@ -1,7 +1,7 @@
 // Reads the size of a body, and what it wears, from photos of the whole person. Everything happens on this device.
 import { PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { LEVELS, around } from './figure.js';
-import { readClothes } from './wear.js';
+import { readClothes, topOnly } from './wear.js';
 
 let ready;
 async function fetchModel(tell) { // counted, so that the first time shows how far the download is
@@ -10,19 +10,23 @@ async function fetchModel(tell) { // counted, so that the first time shows how f
   const out = new Uint8Array(n); let k = 0; for (const p of parts) { out.set(p, k); k += p.length; } return out;
 }
 const model = (tell) => ready ??= Promise.all([FilesetResolver.forVisionTasks('/wasm'), fetchModel(tell)]).then(([f, b]) => PoseLandmarker.createFromOptions(f, {
-  baseOptions: { modelAssetBuffer: b, delegate: 'CPU' }, runningMode: 'IMAGE', numPoses: 1, outputSegmentationMasks: true, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4,
+  baseOptions: { modelAssetBuffer: b, delegate: 'CPU' }, runningMode: 'IMAGE', numPoses: 3, outputSegmentationMasks: true, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4,
 })).catch((e) => { ready = undefined; throw e; });
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const median = (a) => a.length ? a.slice().sort((p, q) => p - q)[a.length >> 1] : NaN;
 
 /** Finds the person in one photo. view: front, side or back. */
-export async function readBody(photo, view, tell = async () => {}) {
+export async function readBody(photo, view, tell = async () => {}, who) {
   const k = Math.min(1, 1100 / Math.max(photo.width, photo.height)), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(photo.width * k / 8) * 8); /* the reader stops at widths that are no multiple of 4 */ c.height = Math.round(photo.height * k);
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(photo, 0, 0, c.width, c.height);
-  await tell(15, 'Getting the body reader ready'); const reader = await model((t) => tell(15 + 25 * t, 'Getting the body reader ready')); await tell(45, 'Finding 33 body points and the outline'); let r; try { r = reader.detect(c); } catch (e) { ready = undefined; throw e; } const lm = r.landmarks[0];
-  if (!lm || !r.segmentationMasks?.[0]) { r.close?.(); return { error: 'No person found. Use a clear photo of the whole body.' }; }
+  await tell(15, 'Getting the body reader ready'); const reader = await model((t) => tell(15 + 25 * t, 'Getting the body reader ready')); await tell(45, 'Finding 33 body points and the outline'); let r; try { r = reader.detect(c); } catch (e) { ready = undefined; throw e; } let one = 0;
+  const tallOf = (q) => Math.max(...q.map((p) => p.y)) - Math.min(...q.map((p) => p.y)), big1 = Math.max(0, ...r.landmarks.map(tallOf)), all = r.landmarks.map((q, i) => ({ q, i })).filter(({ q }) => tallOf(q) > big1 * 0.55).sort((a, b) => a.q[0].x - b.q[0].x); one = all[0]?.i ?? 0;
+  if (all.length > 1) { // several people: whose body is it?
+    const W = c.width, H = c.height, i = who ? await who(c, all.map(({ q }) => { const x = q.slice(0, 11).reduce((s, p) => s + p.x * W, 0) / 11, y = q.slice(0, 11).reduce((s, p) => s + p.y * H, 0) / 11, size = Math.max(40, tallOf(q) * H * 0.24); return { box: { x: x - size / 2, y: y - size / 2, size } }; })) : 0; if (i === null || i === undefined) { r.close?.(); return { error: 'Choose a person to go on.' }; } one = all[i].i; }
+  const lm = r.landmarks[one];
+  if (!lm || !r.segmentationMasks?.[one]) { r.close?.(); return { error: 'No person found. Use a clear photo of the whole body.' }; }
   await tell(70, 'Checking how the person stands');
-  const m = r.segmentationMasks[0], mask = { w: m.width, h: m.height, data: Float32Array.from(m.getAsFloat32Array()) }; r.close?.();
+  const m = r.segmentationMasks[one], mask = { w: m.width, h: m.height, data: Float32Array.from(m.getAsFloat32Array()) }; r.close?.();
   const w = c.width, h = c.height, p = lm.map((q) => [q.x * w, q.y * h, q.visibility ?? 1]);
   const low = Math.max(p[27][1], p[28][1], p[29][1], p[30][1]), high = Math.min(p[2][1], p[5][1]);
   if (low > h * 0.995 || high < h * 0.01) return { error: 'The whole body has to be in the picture, from the hair to the shoes. Step back a little.' };
@@ -89,4 +93,20 @@ export function measureBody(photos, height, own, sex) {
   const joints = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], clear = flat.reduce((s, q) => s + joints.reduce((t, i) => t + clamp(q.p[i][2], 0, 1), 0) / joints.length, 0) / flat.length, open = free.slice(1, 6).filter(Boolean).length / 5;
   const quality = { all: Math.round(100 * clamp(clear * (0.62 + 0.14 * open + (photos.side ? 0.18 : 0) + (photos.back ? 0.06 : 0)), 0, 0.99)), clothes: Math.round(100 * Math.min(0.95, seen.sure)), armsTouch: open < 0.6, patterned: seen.patterned };
   return { size, clothes, quality, reading: seen.raw, sheets: seen.sheets, plain: seen.plain, raw: { w, d, px, legs, shoulders, arm, leg, lines: l } };
+}
+
+/** Only the top, from a photo that shows a person down to the chest or belly. at: where the face is in the photo (0 to 1). */
+export async function readTop(photo, at, others = []) {
+  if (others.length) { // several people: only the strip that belongs to this face
+    const W = photo.width, a = Math.max(0, ...others.filter((o) => o[0] < at[0]).map((o) => (o[0] + at[0]) / 2)) * W, b = Math.min(1, ...others.filter((o) => o[0] > at[0]).map((o) => (o[0] + at[0]) / 2)) * W, c = document.createElement('canvas'); c.width = Math.round(b - a); c.height = photo.height; c.getContext('2d', { willReadFrequently: true }).drawImage(photo, -a, 0); at = [(at[0] * W - a) / (b - a), at[1]]; photo = c;
+  }
+  const k = Math.min(1, 1100 / Math.max(photo.width, photo.height)), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(photo.width * k / 8) * 8); c.height = Math.round(photo.height * k); const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(photo, 0, 0, c.width, c.height);
+  const reader = await model(); let r; try { r = reader.detect(c); } catch (e) { ready = undefined; throw e; }
+  let one = -1, best = 0.2; r.landmarks.forEach((q, i) => { const d = Math.hypot(q[0].x - at[0], q[0].y - at[1]); if (d < best) { best = d; one = i; } }); if (one < 0 || !r.segmentationMasks?.[one]) { r.close?.(); return null; }
+  const w = c.width, h = c.height, m = r.segmentationMasks[one], mask = { w: m.width, h: m.height, data: Float32Array.from(m.getAsFloat32Array()) }, p = r.landmarks[one].map((q) => [q.x * w, q.y * h, q.visibility ?? 1]), near = r.landmarks.filter((_, i) => i !== one).map((q) => q.map((t) => [t.x * w, t.y * h])); r.close?.();
+  const sh = Math.abs(p[11][0] - p[12][0]), sy = (p[11][1] + p[12][1]) / 2, sx = (p[11][0] + p[12][0]) / 2; if (sh < w * 0.12 || sy > h * 0.93 || p[11][0] < p[12][0]) return null;
+  for (const q of near) { const ox = (q[11][0] + q[12][0]) / 2, own = Math.abs(q[11][0] - q[12][0]) || 1; for (let y = 0; y < mask.h; y++) for (let x = 0; x < mask.w; x++) { const u = x / mask.w * w; if (Math.abs(u - ox) / own < Math.abs(u - sx) / sh) mask.data[y * mask.w + x] = 0; } } // the neighbour
+  const s = Math.min(1, 2200 / Math.max(photo.width, photo.height)), b = document.createElement('canvas'); b.width = Math.round(photo.width * s); b.height = Math.round(photo.height * s); const bg = b.getContext('2d', { willReadFrequently: true }); bg.drawImage(photo, 0, 0, b.width, b.height);
+  const f = { p, w, h, mask, px: g.getImageData(0, 0, w, h).data, big: { w: b.width, h: b.height, px: bg.getImageData(0, 0, b.width, b.height).data } }, px = sh / 36, hip = p[23][1] < h && p[24][1] < h ? (p[23][1] + p[24][1]) / 2 : sy + sh * 1.38;
+  return topOnly(f, { px, l: { s: sy, h: Math.max(hip, sy + sh), sx, hx: sx }, sh });
 }

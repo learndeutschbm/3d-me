@@ -1,4 +1,5 @@
 // Finds the face points and the hair in one photo.
+import { far, lab } from './colour.js';
 import { FaceLandmarker, ImageSegmenter, FilesetResolver } from '@mediapipe/tasks-vision';
 
 // The lines between the 468 face points; the live view also marks the middle of every line.
@@ -137,7 +138,43 @@ export async function liveParts(frame, lm, px) {
   return { ...out, hair: tops, forehead: brow, top: tops.length > 30 ? top / h : 1 };
 }
 
-export async function analyse(photo, isBack) {
+// Is there a hat on the head? Then its colours are read, and what it covers is marked as unknown.
+function findHat(mask, image, lm, w, h) {
+  const { data } = image, at = (x, y) => { const i = (Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))) * 4; return [data[i], data[i + 1], data[i + 2]]; }, p = (i) => [lm[i].x * w, lm[i].y * h];
+  const top = p(10), low = p(152), up = [top[0] - low[0], top[1] - low[1]], tall = Math.hypot(...up), u = [up[0] / tall, up[1] / tall], s = [-u[1], u[0]], spot = (a, b) => [top[0] + u[0] * a * tall + s[0] * b * tall, top[1] + u[1] * a * tall + s[1] * b * tall];
+  const med = (l) => [0, 1, 2].map((k) => l.map((c) => c[k]).sort((a, b) => a - b)[l.length >> 1]), skin = med([50, 280, 151, 9, 205, 425].map((i) => at(...p(i)))), hairy = (x, y) => { const a = Math.round((x - mask.x) / mask.size * mask.w), b = Math.round((y - mask.y) / mask.size * mask.h); return a >= 0 && b >= 0 && a < mask.w && b < mask.h ? mask.data[b * mask.w + a] : 0; };
+  let n = 0, cloth = 0, hair = 0; const brim = [], crown = [];
+  for (let a = 0.1; a <= 0.5; a += 0.03) for (let b = -0.24; b <= 0.24; b += 0.04) { const [x, y] = spot(a, b); if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue; n++; const c = at(x, y); if (hairy(x, y) > 110) { hair++; continue; } if (far(c, skin) > 17) { cloth++; (a < 0.24 ? brim : a > 0.33 ? crown : []).push(c); } }
+  if (n < 60 || hair > n * 0.3 || cloth < n * 0.55 || brim.length < 8 || crown.length < 8) return null;
+  const A = med(brim); let B = A; // the first other colour above the edge of the hat
+  for (let a = 0.26; a < 0.85; a += 0.03) { const row = []; for (let b = -0.16; b <= 0.16; b += 0.02) for (const e of [0, 0.03]) { const [x, y] = spot(a + e, b); if (x > 1 && y > 1 && x < w - 1 && y < h - 1) row.push(at(x, y)); } if (row.length < 20) break; const c = med(row); if (far(c, A) > 25 && row.filter((q) => far(q, c) < 20).length > row.length * 0.7) { B = c; break; } }
+  const same = (l, c) => l.filter((q) => far(q, c) < 20).length / l.length; if (same(brim, A) < 0.6 || (B === A && same(crown, A) < 0.6)) return null; // a wall behind a bald head is no hat: a hat has its own even colours
+  const dull = lab(A); if (far(A, B) < 12 && dull[0] < 48 && Math.hypot(dull[1], dull[2]) < 15) return null; // very short dark hair looks just like a dark cap
+  // The same colour far beside and above the head: that is the wall, not a hat.
+  const wall = []; for (const b of [-1.15, -1, -0.85, 0.85, 1, 1.15]) for (let a = 0.05; a < 0.6; a += 0.08) { const [x, y] = spot(a, b); if (x > 1 && y > 1 && x < w - 1 && y < h - 1 && hairy(x, y) < 60) wall.push(at(x, y)); }
+  if (wall.length > 5 && same(wall, B) > 0.35) return null;
+  mask.hide ??= new Uint8Array(mask.w * mask.h);
+  for (let j = 0; j < mask.h; j++) for (let i = 0; i < mask.w; i++) { const k = j * mask.w + i; if (mask.data[k] > 110) continue; const x = mask.x + (i + 0.5) * mask.size / mask.w, y = mask.y + (j + 0.5) * mask.size / mask.h, d = (x - top[0]) * u[0] + (y - top[1]) * u[1]; if (d > -0.3 * tall && far(at(x, y), skin) > 15) mask.hide[k] = 1; else if (d > 0.08 * tall) mask.hide[k] = 1; }
+  const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), lightBrim = lab(A)[0] > 70, red = lab(B)[1] > 28;
+  return { kind: lightBrim && red ? 'santa' : 'wool', main: hex(B), brim: lightBrim && red ? '#f4f1ea' : hex(A) };
+}
+/** How far a head leans to the side, in degrees: + towards the right of the picture. */
+export const leanOf = (lm, w, h) => Math.atan2((lm[10].x - lm[152].x) * w, (lm[152].y - lm[10].y) * h) * 180 / Math.PI;
+/** All people in a photo, from left to right: a square round each head. Far smaller faces in the background do not count. */
+export async function people(photo) {
+  const { face } = await loadModels(), { width: w, height: h } = photo, list = face.detect(photo).faceLandmarks, most = Math.max(0, ...list.map(area));
+  return list.filter((f) => area(f) > most * 0.3).map((lm) => { const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2, size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.6; return { lm, box: { x: x - size / 2, y: y - size * 0.56, size } }; }).sort((a, b) => a.box.x - b.box.x);
+}
+// Hair that belongs to somebody else in the photo is taken out of the mask.
+function onlyMine(mask, mine, others, w, h) {
+  const line = (lm) => { const p = (i) => [lm[i].x * w, lm[i].y * h], a = p(10), b = p(152), l = p(234), r = p(454); return { a, b, wide: Math.hypot(l[0] - r[0], l[1] - r[1]) }; }, m = line(mine), o = others.map(line);
+  const away = (q, x, y) => { const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1], t = Math.min(1, Math.max(-0.35, ((x - q.a[0]) * dx + (y - q.a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - q.a[0] - dx * t, y - q.a[1] - dy * t) / q.wide; };
+  mask.hide ??= new Uint8Array(mask.w * mask.h);
+  for (let j = 0; j < mask.h; j++) for (let i = 0; i < mask.w; i++) { const k = j * mask.w + i, x = mask.x + (i + 0.5) * mask.size / mask.w, y = mask.y + (j + 0.5) * mask.size / mask.h, d = away(m, x, y); if (o.some((q) => away(q, x, y) < d * 1.04)) { mask.data[k] = 0; mask.hide[k] = 1; } }
+  return mask;
+}
+/** who: asks which person is meant, when there are several. */
+export async function analyse(photo, isBack, who) {
   const { face, hair } = await loadModels();
   const { width: w, height: h } = photo, image = pixels(photo);
   if (isBack) {
@@ -154,12 +191,14 @@ export async function analyse(photo, isBack) {
       box = { x: (b.x0 + b.x1) / 2 - size / 2, y: (b.y0 + b.y1) / 2 - size / 2, size };
     }
   }
-  const lm = largestFace(face, photo);
+  let lm, others = []; if (who) { const all = await people(photo); if (all.length > 1) { const i = await who(photo, all); if (i === null || i === undefined) return { error: 'stop' }; lm = all[i].lm; others = all.filter((_, k) => k !== i).map((q) => q.lm); } }
+  lm ??= largestFace(face, photo);
   if (!lm) return { error: 'face' };
   const xs = lm.map((p) => p.x * w), ys = lm.map((p) => p.y * h);
   const top = Math.min(...ys), tall = Math.max(...ys) - top, size = tall * 2.7;
   const box = { x: (Math.min(...xs) + Math.max(...xs)) / 2 - size / 2, y: top + tall * 0.35 - size / 2, size };
-  return { image, lm: lm.map((p) => [p.x * w, -p.y * h, -p.z * w]), yaw: yawOf(lm.map((p) => ({ x: p.x * w, z: p.z * w }))), mask: hairMask(hair, photo, box), faceWidth: Math.max(...xs) - Math.min(...xs) };
+  const mask = others.length ? onlyMine(hairMask(hair, photo, box), lm, others, w, h) : hairMask(hair, photo, box), hat = who === undefined && Math.abs(yawOf(lm.map((p) => ({ x: p.x * w, z: p.z * w })))) > 30 ? null : findHat(mask, image, lm, w, h);
+  return { hat, lean: leanOf(lm, w, h), others: others.map((q) => [q[1].x, q[1].y]), image, lm: lm.map((p) => [p.x * w, -p.y * h, -p.z * w]), yaw: yawOf(lm.map((p) => ({ x: p.x * w, z: p.z * w }))), mask, faceWidth: Math.max(...xs) - Math.min(...xs) };
 }
 
 // Seen from behind, everything between the left and right edge of the hair is hair.

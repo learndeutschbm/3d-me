@@ -99,6 +99,13 @@
           <div class="looks" role="group" aria-label="Figure"><button data-figure="head" aria-pressed="true">Head only</button><button data-figure="man" aria-pressed="false">Man</button><button data-figure="woman" aria-pressed="false">Woman</button></div>
           <p class="small">Hair</p>
           <div class="chips" id="styles" role="group" aria-label="Hair style"></div>
+          <p class="small">Hat</p><div class="chips" id="hats" role="group" aria-label="Hat"></div>
+          <details id="mates"><summary>Two people together</summary>
+            <button class="btn main" id="mate-photo" hidden>Make the other person in the photo</button>
+            <p class="note left" id="mate-none">Build a second person first. Then you can put both on one base.</p>
+            <div id="mate-now" hidden><b id="mate-name"></b><div class="looks" role="group" aria-label="How they stand"><button data-near="1">Heads together</button><button data-near="0">Side by side</button></div><div class="actions"><button class="btn" id="mate-swap">Swap sides</button><button class="btn" id="mate-off">Take apart</button></div></div>
+            <div id="mate-list"></div><p id="mate-say" role="status"></p>
+          </details>
           <div id="dress" hidden>
             <p class="small">Body from photos</p>
             <p class="note left">Whole body in the picture, standing straight, arms a little away from the body. Close-fitting clothes measure best. Clothes and colours are read too.</p>
@@ -197,6 +204,7 @@
     <p id="share-say" role="status">The picture shows the view on your screen. The app link does not contain your head or photos.</p>
     <button class="btn" id="share-shut">Close</button>
   </dialog>
+  <dialog id="who" aria-labelledby="who-title"><h2 id="who-title">Who should be made?</h2><p>There are several people in this photo. Tap one. The others can follow afterwards.</p><div id="who-list"></div><button class="btn main" id="who-both">Both together</button><button class="btn" id="who-stop">Cancel</button></dialog>
   <dialog id="sure"><h2 id="sure-title"></h2><p id="sure-text"></p><form method="dialog" class="actions"><button class="btn danger" value="yes">Delete</button><button class="btn" value="no">Keep</button></form></dialog>
   <dialog id="naming"><form method="dialog" class="actions"><label for="name-in"><b>Name of this head</b></label><input id="name-in" maxlength="30" autocomplete="off"><button class="btn main" value="yes">Save</button><button class="btn" value="no" formnovalidate>Cancel</button></form></dialog>
   <dialog id="how"><h2>Install 3D Me</h2><p id="howtext"></p><form method="dialog"><button class="btn main">OK</button></form></dialog>

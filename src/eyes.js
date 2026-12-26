@@ -41,3 +41,26 @@ export function openEyes(tpl, res, colour) {
   });
   return { ...res, pos, scalp, texture: { data, width: W, height: H }, eyes: lift };
 }
+
+/** Both irises go to the middle of their eyes, so that the head looks straight ahead even if the person looked aside. */
+export function straightEyes(tpl, res) {
+  const T = tpl.pos, { width: W, height: H } = res.texture, U = res.uv.length > tpl.nr * 2 ? 13 : 9, L0 = W * 8 / U, L1 = W * 9 / U, data = res.texture.data, src = data.slice(), uv = res.uv, pid = tpl.pid, S = 0.02, nx = 150, ny = 100, X0 = -1.5, Y0 = -1;
+  const each = (put) => raster(tpl.index, W, H, (i) => [uv[i * 2] * W, uv[i * 2 + 1] * H], (px, ia, ib, ic, u, w, t) => {
+    const xx = px % W; if (xx <= L0 || xx >= L1) return; const a = pid[ia] * 3, b = pid[ib] * 3, d = pid[ic] * 3, x = T[a] * u + T[b] * w + T[d] * t, y = T[a + 1] * u + T[b + 1] * w + T[d + 1] * t, z = T[a + 2] * u + T[b + 2] * w + T[d + 2] * t; if (z < 6 || y < 2.2 || y > 4.9) return; put(px, x > 0 ? 1 : 0, x - (x > 0 ? 3.27 : -3.27), y - 3.52); });
+  const G = [0, 1].map(() => ({ c: new Float32Array(nx * ny * 3), n: new Uint16Array(nx * ny) })), cell = (ex, ey) => { const i = Math.round((ex - X0) / S), j = Math.round((ey - Y0) / S); return i < 0 || j < 0 || i >= nx || j >= ny ? -1 : j * nx + i; };
+  each((px, s, ex, ey) => { const q = cell(ex, ey); if (q < 0) return; const g = G[s]; g.n[q]++; for (let k = 0; k < 3; k++) g.c[q * 3 + k] += src[px * 4 + k]; });
+  const go = G.map((g) => {
+    for (let q = 0; q < nx * ny; q++) if (g.n[q]) for (let k = 0; k < 3; k++) g.c[q * 3 + k] /= g.n[q];
+    for (let r = 0; r < 12; r++) { const was = g.n.slice(); for (let q = nx + 1; q < nx * ny - nx - 1; q++) if (!was[q]) { let m = 0; const o = [0, 0, 0]; for (const d of [1, -1, nx, -nx]) if (was[q + d]) { m++; for (let k = 0; k < 3; k++) o[k] += g.c[(q + d) * 3 + k]; } if (m) { for (let k = 0; k < 3; k++) g.c[q * 3 + k] = o[k] / m; g.n[q] = 1; } } }
+    // The iris is a dark disc with a bright ring around it.
+    const lum = (q) => g.c[q * 3] * 0.3 + g.c[q * 3 + 1] * 0.59 + g.c[q * 3 + 2] * 0.11; let best = -1e9, at = null;
+    for (let cx = -0.8; cx <= 0.8; cx += 0.04) for (let cy = -0.3; cy <= 0.3; cy += 0.05) { let a = 0, n = 0, b = 0, m = 0; for (let y = -0.34; y <= 0.3; y += 0.06) for (let x = -0.86; x <= 0.86; x += 0.06) { const q = cell(cx + x, cy + y), r = Math.hypot(x, y); if (q < 0 || !g.n[q]) continue; if (r < 0.48) { a += lum(q); n++; } else if (r > 0.6 && r < 0.86) { b += lum(q); m++; } } if (n < 40 || m < 14) continue; const v = b / m - a / n - 14 * (cx * cx + cy * cy); if (v > best) { best = v; at = [cx, cy]; } }
+    return best > 12 ? at : null; });
+  if (!go[0] || !go[1]) return res;
+  const max = 0.62, shift = go.map(([x, y]) => [clamp(x, -max, max), clamp(y, -0.2, 0.2) * 0.6]); if (shift.every((q) => Math.hypot(...q) < 0.03)) return res;
+  each((px, s, ex, ey) => {
+    const w = 1 - smooth(0.6, 1.35, Math.abs(ex)), sx = ex + shift[s][0] * w, sy = ey + shift[s][1] * w * (1 - smooth(0.5, 0.95, Math.abs(ey))), g = G[s], u = clamp((sx - X0) / S, 0, nx - 1.01), v = clamp((sy - Y0) / S, 0, ny - 1.01), i = u | 0, j = v | 0, a = u - i, b = v - j, q = j * nx + i; if (!g.n[q] || !g.n[q + 1] || !g.n[q + nx] || !g.n[q + nx + 1]) return;
+    for (let k = 0; k < 3; k++) data[px * 4 + k] = (g.c[q * 3 + k] * (1 - a) + g.c[(q + 1) * 3 + k] * a) * (1 - b) + (g.c[(q + nx) * 3 + k] * (1 - a) + g.c[(q + nx + 1) * 3 + k] * a) * b;
+  });
+  return res;
+}

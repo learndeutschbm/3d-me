@@ -20,19 +20,31 @@ export function sheet(f, o) {
   const right = f.p[11][0] > f.p[12][0] ? -1 : 1; // where the person's right side is in this photo
   const tile = (name, range, at, cloth) => {
     const [X, Y, W, H] = TILES[name], im = g.createImageData(W, H), good = new Uint8Array(W * H); let n = 0;
-    for (let j = 0; j < H; j++) { const line = at(mix(range[2], range[3], (j + 0.5) / H)); if (!line) continue; for (let i = 0; i < W; i++) { const q = line(mix(range[0], range[1], (i + 0.5) / W)); if (!q || !safe(q[0], q[1])) continue; const col = pick(q[0], q[1]); if (cloth && bare(col, cloth, name === 'top' && q[1] < l.s + 6 * px ? 30 : 17)) continue; if (outside(q[0], q[1], col, cloth)) continue; const z = j * W + i; im.data.set(col, z * 4); good[z] = 1; n++; } }
+    for (let j = 0; j < H; j++) { const line = at(mix(range[2], range[3], (j + 0.5) / H)); if (!line) continue; for (let i = 0; i < W; i++) { const q = line(mix(range[0], range[1], (i + 0.5) / W)); if (!q || !safe(q[0], q[1])) continue; const col = pick(q[0], q[1]); if (o.mirror ? o.mirror(q[0], q[1], col) : cloth && bare(col, cloth, name === 'top' && q[1] < l.s + 6 * px ? 30 : 17)) continue; if (outside(q[0], q[1], col, cloth)) continue; const z = j * W + i; im.data.set(col, z * 4); good[z] = 1; n++; } }
     if (n < W * H * 0.04) return false;
+    if (o.mirror) { // hair in front and what lies below the photo: the pattern goes on, mirrored to the side and repeated downwards
+      const thin = good.slice(), R = 6; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (!good[j * W + i]) for (const [a, b] of [[R, 0], [-R, 0], [0, R], [0, -R], [4, 4], [-4, 4], [4, -4], [-4, -4]]) { const x = i + a, y = j + b; if (x >= 0 && x < W && y >= 0 && y < H) thin[y * W + x] = 0; } good.set(thin);
+      const take = (z, q) => { if (good[z] || good[q] !== 1) return; for (let k = 0; k < 3; k++) im.data[z * 4 + k] = im.data[q * 4 + k]; good[z] = 2; };
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) take(j * W + i, j * W + W - 1 - i); for (let z = 0; z < W * H; z++) if (good[z]) good[z] = 1;
+      for (const s of [0.22, 0.3, 0.38, 0.46]) { for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const x = i + Math.round(i < W / 2 ? s * W : -s * W); if (x >= 0 && x < W) take(j * W + i, j * W + x); } for (let z = 0; z < W * H; z++) if (good[z]) good[z] = 1; }
+      let low = H - 1; const full = (j) => { let c = 0; for (let i = W * 0.2 | 0; i < W * 0.8; i++) c += good[j * W + i]; return c > W * 0.6 * 0.8; }; while (low > H * 0.4 && !full(low)) low--; low -= 4;
+      let high = Math.round(H * 0.34); while (high < low && !full(high)) high++; const span = Math.max(8, low - high);
+      for (let j = low + 1; j < H; j++) for (let i = 0; i < W; i++) { const s = high + (j - low - 1) % span; good[j * W + i] = 0; take(j * W + i, s * W + i); } for (let z = 0; z < W * H; z++) if (good[z]) good[z] = 1;
+    }
     fill(im.data, good, W, H); calm(im.data, W, H); for (let z = 0; z < W * H; z++) im.data[z * 4 + 3] = 255; g.putImageData(im, X, Y); return true;
   };
   const done = {};
   done.top = tile('top', RANGE.top, (t) => { const y = t > 0 ? mix(l.s, hem - 0.8 * px, t) : l.s + t * half * 2, v = (y - l.s) / (l.h - l.s), x = mix(l.sx, l.hx, clamp(v, 0, 1.3)), w = o.wide(v) * px / 2; return (u) => [x - u * w * right, y]; }, top);
-  for (const s of [0, 1]) {
+  if (!o.mirror) for (const s of [0, 1]) {
     const a = f.p[12 - s], b = f.p[14 - s], e = f.p[16 - s], out = (s ? -1 : 1) * right; // the way out from the body
     const axis = (t) => (t < 0.5 ? [mix(a[0], b[0], t * 2), mix(a[1], b[1], t * 2), b[0] - a[0], b[1] - a[1]] : [mix(b[0], e[0], t * 2 - 1), mix(b[1], e[1], t * 2 - 1), e[0] - b[0], e[1] - b[1]]);
     const reach = []; for (let i = 0; i <= 20; i++) { const [x, y, dx, dy] = axis(i / 20), n = Math.hypot(dx, dy) || 1, q = [Math.abs(dy) / n * out, (dx * out > 0 ? -1 : 1) * Math.abs(dx) / n * -1]; const dir = [dy / n, -dx / n], sg = dir[0] * out >= 0 ? 1 : -1; let d = 0; while (d < 13 * px && on(x + dir[0] * sg * d, y + dir[1] * sg * d, 0.5)) d++; reach.push({ d: clamp(d, 3 * px, 11 * px), dir: [dir[0] * sg, dir[1] * sg], q }); }
     for (let r = 0; r < 3; r++) for (let i = 1; i < 20; i++) reach[i].d = (reach[i - 1].d + reach[i].d * 2 + reach[i + 1].d) / 4;
     done['arm' + s] = tile('arm' + s, RANGE.arm, (t) => { const q = clamp(t, 0, 1), [x, y, dx, dy] = axis(q), n = Math.hypot(dx, dy) || 1, i = Math.min(19, q * 20 | 0), r = reach[i], d = mix(r.d, reach[i + 1].d, q * 20 - i) * 0.95, more = (t - q) * 2; return (u) => [x + dx * more + r.dir[0] * d * u, y + dy * more + r.dir[1] * d * u]; }, top);
   }
+  // A sleeve that cannot be seen is made of the cloth at the side of the top.
+  for (const s of [0, 1]) if (!done['arm' + s] && done.top) { const T = TILES['arm' + s], from = done['arm' + (1 - s)] && TILES['arm' + (1 - s)]; if (from) g.drawImage(c, from[0], from[1], from[2], from[3], ...T); else g.drawImage(c, s ? 400 : 172, 200, 196, 560, ...T); }
+  if (!rows) return { canvas: c, top: done.top, low: false, tube: false };
   // Lower part: rows from the hem of the top to the end of the cloth.
   const y0 = hem + 1.6 * px, ank = rows[48].y, hip = rows[0].y, y1 = end < 0.99 ? mix(hip, ank, end) - px : tube ? Math.min(o.floor - 1.5 * px, ank + 5 * px) : ank + 3 * px, knee = (f.p[25][1] + f.p[26][1]) / 2, bend = end > 0.65 && !tube;
   const yAt = (t) => (bend ? (t < 0.5 ? mix(y0, knee, t * 2) : mix(knee, y1, t * 2 - 1)) : mix(y0, y1, t)), rowAt = (y) => rows[clamp(Math.round((y - hip) / (ank - hip) * 48), 0, 48)];

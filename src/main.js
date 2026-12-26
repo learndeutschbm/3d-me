@@ -1,9 +1,10 @@
 import { setting, choose } from './settings.js';
+import { HATS, HATCOLOURS } from './hat.js';
 import { PLACES, FONTS, PLAIN, readLogo } from './print.js';
 import { analyse, loadModels, TRIANGLES } from './detect.js';
 import { openCamera, cameraSupported } from './camera.js';
 import { loadBody, natural, TOPS, BOTTOMS, SHOES, CLOTHS } from './figure.js';
-import { measureBody, readBody } from './measure.js';
+import { measureBody, readBody, readTop } from './measure.js';
 import { setupPair } from './pair.js';
 import { Viewer, DEPTHS } from './viewer.js';
 import { Making } from './making.js';
@@ -74,10 +75,21 @@ function thumb(photo, v, size) {
 }
 
 // Checks one photo and stores it. Returns what is wrong with it, or ''.
-async function accept(slot, photo, live) {
-  const v = await analyse(photo, slot.kind === 'back'), problem = check(slot, v);
+// Several people in one photo: tap the one you mean. The photo is kept, so the other one can follow.
+let pairing = false, group = null, front = null; // front: the photo from the front, for the colour and pattern of the top
+function who(photo, all, both) {
+  return new Promise((ok) => {
+    const d = $('who'); let choice = null; $('who-both').hidden = !both || all.length !== 2; $('who-both').onclick = () => { choice = 'both'; d.close(); }; $('who-list').replaceChildren(...all.map(({ box: b }, i) => { const q = document.createElement('button'), c = document.createElement('canvas'); c.width = c.height = 220; const g = c.getContext('2d'); g.fillStyle = '#d5dcd3'; g.fillRect(0, 0, 220, 220); g.drawImage(photo, -b.x * 220 / b.size, -b.y * 220 / b.size, photo.width * 220 / b.size, photo.height * 220 / b.size); q.setAttribute('aria-label', `Person ${i + 1} from the left`); q.append(c); q.onclick = () => { choice = i; d.close(); }; return q; }));
+    d.onclose = () => ok(choice); d.showModal();
+  });
+}
+async function accept(slot, photo, live, chosen) {
+  const choose = live || slot.kind === 'back' ? undefined : async (p, all) => { let i = chosen ?? await who(p, all, slot.kind === 'front'); pairing = i === 'both'; if (pairing) i = 0; if (i !== null && slot.kind === 'front') group = { photo, faces: all.length, done: chosen === undefined ? [i] : [...(group?.done || []), i] }; return i; };
+  if (slot.kind === 'front' && chosen === undefined) group = null;
+  const v = await analyse(photo, slot.kind === 'back', choose), problem = check(slot, v);
   if (problem) return problem;
   if (slot.kind === 'front' && slot.view) { turns.length = 0; reset('depth'); reset('tone'); } // a new front photo may be another person
+  if (slot.kind === 'front') front = { photo, at: [v.lm[1][0] / photo.width, -v.lm[1][1] / photo.height], done: false, others: v.others || [] };
   slot.view = { ...v, kind: slot.kind, live: !!live }; slot.thumb = thumb(photo, v, 160); slot.big = thumb(photo, v, 540);
   return '';
 }
@@ -114,6 +126,7 @@ async function add(file) {
     await new Promise((r) => setTimeout(r, 30));
     const problem = await accept(slot, photo);
     if (problem) { say(problem, 9000); return; }
+    if (pairing) { pairing = false; busy = false; draw(); viewer && Object.assign(viewer.dress, { on: false, cloth: null, size: null, long: null, print: null }); await build(); if (!$('result').hidden && group) { viewer.dress.sex = 'woman'; await other(group); } return; }
     say(slot.view.faceWidth < 180 ? 'Added. The face is small here, so come closer if you want more detail.' : '', 5000);
     const next = SLOTS.findIndex((s) => !s.view);
     if (next >= 0) now = next;
@@ -122,6 +135,7 @@ async function add(file) {
   } finally { busy = false; draw(); }
 }
 function check(slot, v) {
+  if (v.error === 'stop') return 'Choose a person to go on.';
   if (v.error === 'hair') return 'No hair found in this photo. You can leave this one out.';
   if (v.error) return slot.kind === 'side' ? 'No face found. Turn back a little, so both eyes can just be seen.' : 'No face found. Try a closer, brighter photo.';
   if (slot.kind === 'front' && Math.abs(v.yaw) > 25) return 'Your head is turned in this photo. For this one, look straight at the camera.';
@@ -176,11 +190,11 @@ async function build() {
     const input = SLOTS.filter((s) => s.view).map((s) => ({ ...s.view, mesh: TRIANGLES }));
     const extra = turns.map((t) => ({ kind: 'turn', lm: t.lm, diag: t.diag, image: t.image }));
     const res = await ask([...input, ...extra], (s, stage, share) => { go(names.indexOf(s)); if (share) part = share; if (stage) try { making?.shape(stage); } catch (e) { console.error(e); } });
-    go(names.length); viewer ??= new Viewer($('three')); // the last step is the finishing
+    go(names.length); viewer ??= new Viewer($('three')); viewer.setMate(null); mate = null; // the last step is the finishing
     const eyesShut = res.shut < SHUT, ready = await looks(res, 'own', eyesShut ? $('iris').value : null), total = secs(performance.now() - t0);
     spent[names.length] = performance.now() - last; try { localStorage.setItem('steps', JSON.stringify(spent.map((v) => Math.round(Math.max(60, v))))); } catch { /* no storage */ }
     $('percent').textContent = '100%'; $('fill').style.width = '100%'; await new Promise((r) => setTimeout(r, 180)); making?.clear(); screen('result');
-    viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); if (setting('keep')) autosave();
+    viewer.dress.hat = SLOTS[0].view?.hat || null; viewer.lean = 0; viewer.hair = 'own'; const shut = eyesShut; viewer.eyes = shut ? $('iris').value : null; await viewer.show(ready, res); syncEyes(); mine = null; dropped = false; kept(); syncBody(); fit(); (saving = (setting('keep') ? autosave() : Promise.resolve()).finally(() => { saving = null; })).then(showMate);
     $('built').textContent = `Built in ${total} s · ${allPoints(res)} points from ${res.angles} angle${res.angles > 1 ? 's' : ''}`;
     if (res.used < input.length) say('One photo did not fit the others, so it was left out.', 7000);
     else if (shut) say('Your eyes were closed in the photo, so they were opened. You can switch this off under View.', 8000);
@@ -218,7 +232,49 @@ const sure = (title, text) => new Promise((ok) => { const d = $('sure'); $('sure
 const askName = (old) => new Promise((ok) => { const d = $('naming'), i = $('name-in'); i.value = old; d.returnValue = ''; d.onclose = () => ok(d.returnValue === 'yes' ? i.value.trim() || old : null); d.showModal(); i.select(); });
 let dropped = false; // the head on screen was deleted from the list
 function kept() { const wait = setting('keep') && !dropped; for (const id of ['re-name', 'drop']) $(id).disabled = !mine; $('keep-new').disabled = !mine && wait; $('keep-new').textContent = mine || wait ? 'Copy' : 'Save'; $('kept-as').textContent = mine ? `Saved as “${mine.name}”. Changes are saved too.` : wait ? 'Saving…' : 'This head is not saved yet.'; if (mine) dropped = false; }
-const settings = () => { const { res, ...s } = viewer.snapshot(); return s; };
+const settings = () => { const { res, ...s } = viewer.snapshot(); return { ...s, mate: mate && { id: mate.id, side: mate.side, close: mate.close } }; };
+// ---- Two people together
+let leans = null; // how the two heads lean in their photo together
+let mate = null; // { id, name, side }
+async function figureOf(e, h) { // a saved head as a figure of its own
+  const box = document.createElement('div'), canvas = document.createElement('canvas'); box.append(canvas); const v = new Viewer(canvas), s = structuredClone(e.set || {}); delete s.hair; delete s.eyesOpen; delete s.mate; Object.assign(v, s, { look: 'photo' }); v.dress = { ...v.dress, sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', ...s.dress, on: true, pose: s.dress?.pose || 0 };
+  await v.show(await looks(h.res, e.set?.hair || 'own', e.set?.eyesOpen || null), h.res); return v;
+}
+// The top as it is in the photo of the face, before there are photos of the whole body.
+async function topOfPhoto() {
+  if (!front || front.done || viewer.dress.cloth || bodyPhotos.front) return; front.done = true;
+  try { say('Reading the top from your photo…'); await new Promise((r) => setTimeout(r, 40)); const t = await readTop(front.photo, front.at, front.others); if (t) await viewer.setBody({ shirt: t.colour, cloth: { front: t.canvas.toDataURL('image/jpeg', 0.88), back: null, top: true, low: false, tube: false, plain: t.plain } }); } catch (e) { console.error(e); } say('');
+}
+async function join(e, side = 1, close = null, h = null) {
+  h ??= await loadHead(e.id); if (!h) throw new Error('missing');
+  const v = await figureOf(e, h); if (!viewer.dress.on) await viewer.setBody({ on: true }); viewer.setMate(null); viewer.setMate(v, side, close); mate = { id: e.id, name: e.name, side, close }; viewer.home(); syncBody(); showMate();
+}
+const part = () => { viewer?.setMate(null); mate = null; showMate(); };
+async function showMate() {
+  if (!viewer) return; const all = (await listHeads().catch(() => [])).filter((e) => e.id !== mine?.id);
+  document.querySelectorAll('[data-near]').forEach((b) => b.setAttribute('aria-pressed', !!mate?.close === (b.dataset.near === '1')));
+  $('mate-now').hidden = !mate; $('mate-name').textContent = mate ? `Together with “${mate.name}”` : ''; const left = group && group.faces > group.done.length && !mate; $('mate-photo').hidden = !left;
+  $('mate-none').hidden = !!mate || !!all.length || left; $('mate-list').replaceChildren(...all.map((e) => { const b = document.createElement('button'), i = document.createElement('img'); i.src = e.thumb; i.alt = ''; b.append(i, e.name); b.setAttribute('aria-pressed', mate?.id === e.id); b.onclick = async () => { if (busy) return; busy = true; $('mate-say').textContent = 'Putting them together…'; try { await new Promise((r) => setTimeout(r, 30)); await join(e, mate?.side || 1); $('mate-say').textContent = ''; } catch (x) { console.error(x); $('mate-say').textContent = 'That did not work. Try again.'; } finally { busy = false; } touched(); }; return b; }));
+}
+$('who-stop').onclick = () => $('who').close();
+$('mate-off').onclick = () => { if (busy) return; part(); viewer.home(); touched(); };
+document.querySelectorAll('[data-near]').forEach((b) => b.onclick = () => { if (busy || !mate) return; mate.close = b.dataset.near === '1' ? leans || [mate.side * 11, mate.side * -11] : null; viewer.setMate(viewer.mate, mate.side, mate.close); viewer.home(); showMate(); touched(); });
+$('mate-swap').onclick = () => { if (busy || !mate) return; mate.side *= -1; if (mate.close) mate.close = mate.close.map((v) => -v); leans = null; viewer.setMate(viewer.mate, mate.side, mate.close); viewer.home(); touched(); };
+// The other person in the same photo: built next, then both stand together.
+$('mate-photo').onclick = () => { if (!busy && group) other(group); };
+async function other(g) {
+  const i = [...Array(g.faces).keys()].find((k) => !g.done.includes(k)), was = g.done.at(-1), sex = viewer.dress.sex, lean1 = SLOTS[0].view?.lean || 0;
+  if (!viewer.dress.on) await wear({ on: true, sex }); await topOfPhoto(); await syncBody(); while (saving) await saving; // the first one gets a body and the top from the photo
+  const first = mine ? { ...mine, set: settings() } : { id: null, name: 'the first person', set: settings() }, data = { res: viewer.snapshot().res }; if (mine) await renameHead(first).catch(() => {});
+  busy = true; try { for (const s of SLOTS) { s.view = null; s.thumb = s.big = ''; } turns.length = 0; now = 0; const wrong = await accept(SLOTS[0], g.photo, false, i); if (wrong) { say(wrong, 6000); return; } } catch (e) { console.error(e); say('That did not work. Try again.', 5000); return; } finally { busy = false; draw(); }
+  Object.assign(viewer.dress, { on: true, sex: sex === 'man' ? 'woman' : 'man', size: null, cloth: null, long: null, print: null, skin: null, pose: 0, arms: 0, bottom: 'trousers', top: 'long', footwear: 'shoes' }); part(); bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
+  await build(); if ($('result').hidden) return; busy = true;
+  try {
+    await topOfPhoto(); const side = was < i ? -1 : 1, lean2 = SLOTS[0].view.lean, inward = (v, s) => Math.max(-24, Math.min(24, v * s > 0 ? v : v * 0.4)); // both lean as in the photo; away from each other only a little
+    leans = [inward(lean2, side), inward(lean1, -side)]; say('Putting both together…'); await join(first, side, leans, data); say('Both are together now, as in your photo. Tap Man or Woman under Body if one is wrong.', 9000);
+  } catch (e) { console.error(e); say('Both are built, but putting them together did not work. Try it under Body.', 7000); } finally { busy = false; }
+  touched();
+}
 const LAST = 6; // heads without a name of their own that are kept
 async function shelf() {
   const all = await listHeads().catch(() => []);
@@ -243,9 +299,9 @@ async function reopen(e) {
   busy = true; say('Opening…');
   try {
     const h = await loadHead(e.id); if (!h) throw new Error('missing');
-    screen('result'); viewer ??= new Viewer($('three'));
-    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, ...s.dress }); const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
-    await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; kept(); sync(); fit();
+    screen('result'); viewer ??= new Viewer($('three')); viewer.setMate(null); viewer.dress.on = false;
+    const s = structuredClone(e.set || { depth: h.depth, tone: h.tone, look: h.look, dress: h.dress }); delete s.hair; delete s.eyesOpen; delete s.mate; Object.assign(viewer, s); Object.assign(viewer.dress, { sex: 'man', top: 'long', bottom: 'trousers', footwear: 'shoes', skin: null, size: null, arms: 0, print: null, cloth: null, long: null, hat: null, ...s.dress }); viewer.lean = 0; const style = e.set?.hair || 'own'; viewer.hair = style; viewer.eyes = e.set?.eyesOpen || null; bodyPhotos = {}; found = null; showFound(); drawBody(); $('body-say').textContent = '';
+    await viewer.show(await looks(h.res, style, viewer.eyes), h.res); mine = e; group = null; mate = null; kept(); sync(); fit(); const w = e.set?.mate; if (w) { const o = (await listHeads()).find((x) => x.id === w.id); if (o) await join(o, w.side, w.close).catch(console.error); } showMate();
     $('built').textContent = `${e.name} · ${allPoints(h.res)} points`; say('');
   } catch (x) { console.error(x); screen('capture'); say('This head could not be opened.', 5000); } finally { busy = false; }
 }
@@ -263,7 +319,7 @@ async function autosave() {
   const n = (await listHeads().catch(() => [])).map((e) => +(/^Head (\d+)$/.exec(e.name)?.[1] || 0));
   await new Promise((r) => setTimeout(r, 300)); await store(`Head ${Math.max(0, ...n) + 1}`, false);
 }
-let later;
+let later, saving = null;
 const touched = () => { clearTimeout(later); const e = mine; if (e) later = setTimeout(async () => { if (mine !== e) return; mine = { ...e, set: settings(), thumb: viewer.thumb() }; await renameHead(mine).catch(() => {}); shelf(); }, 900); };
 for (const k of ['input', 'click']) $('panel').addEventListener(k, (e) => { if (e.target.closest('[data-page]:not([data-page=save])')) touched(); });
 $('re-name').onclick = async () => { const n = mine && await askName(mine.name); if (n) { mine = { ...mine, name: n, own: true }; await renameHead(mine).catch(() => {}); kept(); shelf(); } };
@@ -294,7 +350,7 @@ async function relook(hair, eyes, text) {
   const own = viewer.own; if (hair !== 'own' && !own.scalp) { syncEyes(); return say('This older head has no data for other hair. Build it again from photos.', 6000); }
   busy = true; press('hairIs', hair); if (text) say(text);
   try { const res = await looks(own, hair, eyes); viewer.hair = hair; viewer.eyes = eyes; await viewer.show(res, own, true); if (text) say(''); }
-  catch (e) { console.error(e); say('That did not work. Try again.', 5000); press('hairIs', viewer.hair || 'own'); } finally { busy = false; }
+  catch (e) { console.error(e); say('That did not work. Try again.', 5000); press('hairIs', viewer.hair || 'own'); press('hatIs', d.hat?.kind || 'none'); } finally { busy = false; }
   syncEyes(); touched();
 }
 function syncEyes() { $('open-eyes').checked = !!viewer.eyes; $('iris-row').hidden = !viewer.eyes; if (viewer.eyes) $('iris').value = viewer.eyes; }
@@ -307,13 +363,14 @@ function wrap(k) {
   if (!was && !now) return { bottom: k };
   return { bottom: k, plain: now ? plain : null, ...plain, ...(now || {}), ...(k === 'saree' && d.top === 'long' ? { top: 'tee' } : {}) };
 }
+chips($('hats'), 'hatIs', HATS, (k) => { const seen = SLOTS[0].view?.hat; viewer.dress.hat = k === 'none' ? null : { kind: k, ...(seen?.kind === k ? seen : HATCOLOURS[k]) }; if (viewer.dress.on) wear(); else { viewer.putHat(); press('hatIs', k); fit(); touched(); } });
 chips($('styles'), 'hairIs', HAIR, hairStyle);
 for (const [kind, list] of [['top', TOPS], ['bottom', BOTTOMS], ['footwear', SHOES]]) chips(document.querySelector(`[data-kind=${kind}]`), kind, list, (k) => wear(kind === 'bottom' ? wrap(k) : { [kind]: k, ...(kind === 'top' ? { long: null } : {}) }));
 document.querySelectorAll('[data-figure]').forEach((b) => b.onclick = async () => {
   const f = b.dataset.figure, d = viewer.dress; if (f === 'head') return wear({ on: false });
   const other = d.sex !== f, seen = other && bodyPhotos.front && d.size;
   await wear({ on: true, sex: f, size: other ? d.size && { height: d.size.height } : d.size, ...(other && f === 'man' ? { ...(d.footwear === 'heels' ? { footwear: 'shoes' } : {}), ...(/skirt|maxi|saree/.test(d.bottom) ? wrap('trousers') : {}) } : {}) });
-  if (seen) await remeasure(d.size?.height, true);
+  if (seen) await remeasure(d.size?.height, true); else await topOfPhoto(); syncBody(); touched();
 });
 for (const kind of ['build', 'pose', 'arms']) document.querySelectorAll(`[data-${kind}]`).forEach((b) => b.onclick = () => wear({ [kind]: +b.dataset[kind], ...(kind === 'build' && viewer.dress.size ? { size: { height: viewer.dress.size.height } } : {}) }));
 document.querySelectorAll('[data-cloth]').forEach((i) => i.oninput = () => { const k = i.dataset.cloth, C = viewer.dress.cloth, part = { shirt: 'top', trousers: 'low' }[k]; viewer.dress[k] = i.value; if (C?.[part]) { viewer.dress.cloth = { ...C, [part]: false }; viewer.body?.userData.own.fabric.value.setComponent(part === 'top' ? 0 : 1, 0); if (viewer.fabric) viewer.fabric.fabric[part === 'top' ? 0 : 1] = 0; showCloth(); } viewer.body?.userData.own[k === 'skin' ? 'bare' : k].value.set(i.value); });
@@ -366,7 +423,7 @@ async function addBody(k, file) {
   try {
     await reading(5, 'Opening the photo');
     let photo; try { photo = await readPhoto(file); } catch { return fault('This file could not be opened as a photo.'); }
-    const r = await readBody(photo, k, reading); if (r.error) return fault(r.error);
+    const r = await readBody(photo, k, reading, who); if (r.error) return fault(r.error);
     bodyPhotos[k] = r; drawBody();
     if (!bodyPhotos.front) return fault('Saved. Now add the front photo.');
     await remeasure(+$('tall').value || null, true);
@@ -503,7 +560,7 @@ document.querySelectorAll('[data-look]').forEach((b) => b.onclick = () => {
 });
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); if (!$('capture').hidden) add(e.dataTransfer.files[0]); });
-if (location.hash === '#debug') window.app = { SLOTS, pair, readBody, readPhoto, measureBody, natural, loadBody, get viewer() { return viewer; } };
+if (location.hash === '#debug') window.app = { readTop, SLOTS, pair, readBody, readPhoto, measureBody, natural, loadBody, get viewer() { return viewer; } };
 screen('capture'); draw(); shelf();
 loadModels().catch(() => {}); // warm up; a failure is reported when a photo is added
 worker = startWorker();
